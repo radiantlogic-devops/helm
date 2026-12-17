@@ -101,6 +101,14 @@ existing values. The points below are changes of behavior.
   - Supported Flink versions: 2.3, 2.2, 2.1, 2.0, 1.20 and 1.19 (2.3 added, none dropped).
   - The autoscaler aligns parallelism with the new `BALANCED` mode by default (was `EVENLY_SPREAD`); only jobs that
     enable the autoscaler are concerned.
+  - **Operator metrics fixed**: the operator pod was annotated for a Prometheus scrape on port `9999`, but no Prometheus
+    reporter was configured, so the target was down. `values.yaml` now enables the reporter
+    (`kubernetes.operator.metrics.reporter.prom.*`, port `9999`) in `defaultConfiguration.config.yaml` and sets
+    `metrics.port: 9999` (container port). Because that key replaces the chart's default overrides, these are copied: SLF4J
+    reporter every 5 minutes, `reconcile.interval: 15 s`, `observer.progress-check.interval: 5 s`. The operator exposes
+    `flink_k8soperator_*` series; no dashboard uses them yet. An environment that sets its own
+    `defaultConfiguration.config.yaml` replaces this block and must keep the reporter; one that sets only
+    `defaultConfiguration.flink-conf.yaml` is now ignored (`config.yaml` takes precedence) and must move it to `config.yaml`.
 
 ### CloudNativePG native backup (IDO-1252)
 

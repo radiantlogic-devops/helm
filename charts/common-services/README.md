@@ -25,6 +25,8 @@ See the repository root [`CHANGELOG.md`](../../CHANGELOG.md) for the full common
 - Alloy chart `1.17.0` / app `v1.23.0`
 - Velero chart `12.2.6` / app `1.18.2` (unchanged)
 - Flink Kubernetes Operator `1.16.1`: the operator configuration is mounted as `config.yaml` only
+- Flink Kubernetes Operator metrics: the Prometheus reporter is enabled on port `9999`, where the pod annotations already
+  pointed (`flink_k8soperator_*` series)
 
 ## What's New in 2.0.3
 
@@ -60,7 +62,7 @@ Every enabled service now automatically:
 | cert-manager (pod annotations) | 9402 | certificate expiry in the CNPG Operator & Barman Cloud Plugin dashboard |
 | x509-certificate-exporter | 9793 | certificate expiry in the CNPG Operator & Barman Cloud Plugin dashboard |
 | Alloy | 12345 | ✅ |
-| Flink Operator | 9999 | ✅ |
+| Flink Operator | 9999 | ✅ (Flink jobs; the operator's own `flink_k8soperator_*` series have no dashboard yet) |
 
 ### Prometheus Scraping
 

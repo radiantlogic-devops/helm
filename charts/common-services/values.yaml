@@ -1604,6 +1604,31 @@ flink-kubernetes-operator:
       prometheus.io/port: "9999"
       prometheus.io/path: "/metrics"
 
+  # Operator metrics for Prometheus (scraped through the pod annotations above): the Prometheus
+  # reporter ships in the operator image, it only needs to be enabled and to listen on 9999.
+  # Series are named flink_k8soperator_*; Flink job metrics (flink_jobmanager_*, flink_taskmanager_*)
+  # are configured on each FlinkDeployment, not here.
+  # Setting defaultConfiguration.config.yaml replaces the chart's default overrides (its
+  # flink-conf.yaml value), so they are copied below. append: true keeps the chart's built-in
+  # conf/config.yaml (default JVM options of the Flink clusters). Nested YAML form: Flink's strict
+  # parser rejects a flat key that the built-in file already defines.
+  defaultConfiguration:
+    append: true
+    config.yaml: |+
+      kubernetes.operator:
+        metrics.reporter.prom:
+          factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+          port: 9999
+        # Chart defaults, kept
+        metrics.reporter.slf4j:
+          factory.class: org.apache.flink.metrics.slf4j.Slf4jReporterFactory
+          interval: 5 MINUTE
+        reconcile.interval: 15 s
+        observer.progress-check.interval: 5 s
+  # Declares containerPort 9999 (name: metrics) on the operator container
+  metrics:
+    port: 9999
+
   webhook:
     create: false
 
