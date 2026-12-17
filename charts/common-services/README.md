@@ -13,6 +13,11 @@ See the repository root [`CHANGELOG.md`](../../CHANGELOG.md) for the full common
 - Elasticsearch and Kibana `7.17.29`
 - Curator retention for `connector.log`
 - IDDM dashboard node memory tile fix
+- CloudNativePG native backup (IDO-1252), all off by default: Barman Cloud Plugin `0.16` (chart `plugin-barman-cloud` `0.9.0`),
+  optional cert-manager `v1.21.3`, optional x509-certificate-exporter `4.2.6`, ObjectStore CRD through `crds-installer`.
+  See [Barman Cloud Plugin (CNPG backup)](#barman-cloud-plugin-cnpg-backup)
+- Grafana dashboards for CloudNativePG (folder `Database`, when `cloudnative-pg.enabled`): Backup & WAL archiving, Cluster HA,
+  Operator & Barman Cloud Plugin
 
 ## What's New in 2.0.3
 
@@ -44,6 +49,9 @@ Every enabled service now automatically:
 | Velero | 8085 | ✅ |
 | Zookeeper | 9141 | ✅ |
 | CloudNative-PG | 8080 | ✅ |
+| Barman Cloud Plugin | 8080 | ✅ (CNPG Operator & Barman Cloud Plugin) |
+| cert-manager (pod annotations) | 9402 | certificate expiry in the CNPG Operator & Barman Cloud Plugin dashboard |
+| x509-certificate-exporter | 9793 | certificate expiry in the CNPG Operator & Barman Cloud Plugin dashboard |
 | Alloy | 12345 | ✅ |
 | Flink Operator | 9999 | ✅ |
 
@@ -62,6 +70,175 @@ annotations:
 
 Grafana dashboards are automatically provisioned via ConfigMaps with the `grafana_dashboard: "1"` label. The Grafana sidecar discovers and imports them on startup.
 
+## Barman Cloud Plugin (CNPG backup)
+
+Native backup and WAL archiving of the CloudNativePG clusters of IDO go through the
+[Barman Cloud Plugin](https://cloudnative-pg.io/plugin-barman-cloud/) (CNPG-I). The plugin runs next to the CNPG operator,
+in the same namespace (the release namespace), and injects a sidecar into each PostgreSQL pod that uses it. The IDO chart
+creates the `ObjectStore` and the backups; this chart only provides the plugin and what it needs.
+
+| Item | Value |
+|------|-------|
+| Plugin | `0.16.0`, chart `cnpg/plugin-barman-cloud` `0.9.0` |
+| Images | `radiantone/cgr-plugin-barman-cloud:0.16`, sidecar `radiantone/cgr-plugin-barman-cloud-sidecar:0.16` (FIPS: `-fips` repositories) |
+| Requires | CNPG operator `>= 1.30` (this chart: `1.30.1`), Kubernetes `>= 1.29`, `cloudnative-pg.enabled: true` |
+| CRD | `objectstores.barmancloud.cnpg.io`, installed by the `crds-installer` Job |
+| Objects | Deployment and ServiceAccount `barman-cloud`, Service `barman-cloud` (do not rename: the server certificate is issued for it), ConfigMap `plugin-barman-cloud-config`, ClusterRole `barman-cloud`, Service `barman-cloud-metrics` |
+| Per cluster | One plugin per Kubernetes cluster, like the operator (cluster-scoped RBAC with fixed names) |
+
+The operator and the plugin talk over mTLS with two Secrets, `barman-cloud-server-tls` and `barman-cloud-client-tls`. The
+plugin Deployment mounts both unconditionally: without them its pod stays in `ContainerCreating`. Choose how they are
+provided:
+
+| Mode | Certificates | Values |
+|------|--------------|--------|
+| A | cert-manager (self-signed `Issuer`, 90 days, renewed 15 days before expiry) | `plugin-barman-cloud.certificate.create*: true` (default) |
+| B | provided by hand, no cert-manager | `plugin-barman-cloud.certificate.create*: false`, plus `barmanCloudTls` or Secrets created outside the chart |
+
+The chart refuses to render the plugin in mode A when the `cert-manager.io/v1` API is missing, and refuses
+`barmanCloudTls.create: true` together with mode A.
+
+### Mode A: plugin + cert-manager
+
+cert-manager must run before the plugin is enabled: the plugin chart creates an `Issuer` and two `Certificate` objects, which
+need the cert-manager CRDs and its admission webhook. Two upgrades:
+
+```yaml
+# 1st upgrade: cert-manager (its CRDs are installed by the crds-installer Job)
+cloudnative-pg:
+  enabled: true
+cert-manager:
+  enabled: true
+```
+
+```yaml
+# 2nd upgrade, once cert-manager is ready (cmctl check api)
+plugin-barman-cloud:
+  enabled: true
+```
+
+If cert-manager already runs in the cluster, skip the first step and keep `cert-manager.enabled: false`. The cert-manager
+chart keeps its default leader election namespace, `kube-system` (`cert-manager.global.leaderElection.namespace`).
+
+Check: `kubectl -n <namespace> get certificate,secret | grep barman-cloud`.
+
+### Mode B: plugin + certificates provided by hand
+
+1. Create the two certificates. Each is self-signed, and `ca.crt` holds the certificate itself, as with the self-signed
+   cert-manager `Issuer`. FIPS: curve P-256. Plan the rotation before `DAYS` ends.
+
+   ```bash
+   DAYS=365
+   openssl req -x509 -nodes -days "$DAYS" \
+     -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
+     -subj "/CN=barman-cloud" \
+     -addext "subjectAltName=DNS:barman-cloud" \
+     -addext "extendedKeyUsage=serverAuth" \
+     -keyout server.key -out server.crt
+   openssl req -x509 -nodes -days "$DAYS" \
+     -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
+     -subj "/CN=barman-cloud-client" \
+     -addext "extendedKeyUsage=clientAuth" \
+     -keyout client.key -out client.crt
+   ```
+
+   | Secret | Type | Keys | CN | SAN | Extended key usage |
+   |--------|------|------|----|-----|--------------------|
+   | `barman-cloud-server-tls` | `kubernetes.io/tls` | `tls.crt`, `tls.key`, `ca.crt` | `barman-cloud` | `DNS:barman-cloud` | `serverAuth` |
+   | `barman-cloud-client-tls` | `kubernetes.io/tls` | `tls.crt`, `tls.key`, `ca.crt` | `barman-cloud-client` | — | `clientAuth` |
+
+2. Provide the Secrets, in one of two ways. The chart never generates them, so Helm and ArgoCD render the same manifests.
+
+   - **From values** (values file managed as a secret: SOPS, ArgoCD Vault plugin...). `caCrt` defaults to `tlsCrt`.
+
+     ```yaml
+     barmanCloudTls:
+       create: true
+       server:
+         tlsCrt: |
+           -----BEGIN CERTIFICATE-----
+           ...
+         tlsKey: |
+           -----BEGIN PRIVATE KEY-----
+           ...
+       client:
+         tlsCrt: |
+           ...
+         tlsKey: |
+           ...
+     ```
+
+     or on the command line: `--set-file barmanCloudTls.server.tlsCrt=server.crt --set-file barmanCloudTls.server.tlsKey=server.key`
+     (same for `client`).
+
+   - **Outside the chart** (External Secrets, Vault, Sealed Secrets...), before the plugin is enabled. With kubectl:
+
+     ```bash
+     NS=<release namespace>
+     kubectl -n "$NS" create secret generic barman-cloud-server-tls --type=kubernetes.io/tls \
+       --from-file=tls.crt=server.crt --from-file=tls.key=server.key --from-file=ca.crt=server.crt
+     kubectl -n "$NS" create secret generic barman-cloud-client-tls --type=kubernetes.io/tls \
+       --from-file=tls.crt=client.crt --from-file=tls.key=client.key --from-file=ca.crt=client.crt
+     ```
+
+3. Enable the plugin without the cert-manager objects, and the certificate exporter:
+
+   ```yaml
+   cloudnative-pg:
+     enabled: true
+   plugin-barman-cloud:
+     enabled: true
+     certificate:
+       createIssuer: false
+       createClientCertificate: false
+       createServerCertificate: false
+   x509Exporter:
+     enabled: true
+   ```
+
+4. **Rotation**, before expiry: create new certificates, replace both Secrets (values or external store), then restart the
+   plugin and the operator, which do not reload certificates:
+
+   ```bash
+   kubectl -n <namespace> rollout restart deployment/barman-cloud
+   kubectl -n <namespace> rollout restart deployment/cnpg
+   ```
+
+   WAL archiving fails during the restart: segments stay in `.ready` and are archived when the plugin is back, as long as
+   the WAL volume holds them.
+
+5. **Expiry monitoring**: there is no cert-manager metric in mode B. `x509Exporter.enabled: true` deploys
+   `x509-certificate-exporter`, which reads the two Secrets above (by name, whoever created them) and exposes
+   `x509_cert_not_after`. The upstream chart grants read access to Secrets in all namespaces; set
+   `x509-certificate-exporter.secretsExporter.includeNamespaces` to the release namespace to limit what it scans.
+
+### Metrics and dashboards
+
+| Source | Scraped through | Metrics |
+|--------|-----------------|---------|
+| PostgreSQL instances and plugin sidecar | Service `<cluster>-metrics` of the IDO chart | `cnpg_*`, `barman_cloud_cloudnative_pg_io_*` |
+| CNPG operator | Service `cnpg-operator-metrics` | controller-runtime, webhooks |
+| Barman Cloud Plugin | Service `barman-cloud-metrics` (`--metrics-bind-address=:8080 --metrics-secure=false`) | controller-runtime |
+| cert-manager (mode A) | pod annotations of the cert-manager chart | `certmanager_certificate_expiration_timestamp_seconds` |
+| x509-certificate-exporter (mode B) | Service `x509-certificate-exporter` | `x509_cert_not_after` |
+| PVC usage | kubelet (`kubernetes-nodes` job) | `kubelet_volume_stats_*` |
+
+Dashboards, Grafana folder `Database`, rendered when `grafana.enabled` and `cloudnative-pg.enabled`:
+
+| Dashboard | File | Content |
+|-----------|------|---------|
+| CNPG - Backup & WAL archiving | `dashboards/cnpg/cnpg-backup-wal.json` | last backup, recovery window, current RPO, WAL waiting for archive, archive failures, WAL volume, replication slots |
+| CNPG - Cluster HA | `dashboards/cnpg/cnpg-cluster-ha.json` | instances, streaming and synchronous standbys, nodes used, fencing, replication lag, primary start time, workload, data volume |
+| CNPG - Operator & Barman Cloud Plugin | `dashboards/cnpg/cnpg-operator-plugin.json` | health and restarts, reconciliation, webhooks, plugin certificate expiry, images, PostgreSQL versions |
+
+Each dashboard has an **Active CNPG alerts** panel (`ALERTS{alertname=~"CNPG.*"}`). Alertmanager stays disabled: alerts
+show in Prometheus and in this panel, nobody is notified. The CNPG alerting rules are not part of this release; they will go
+in `prometheus.serverFiles."alerting_rules.yml"`.
+
+kube-state-metrics is disabled in this chart, so the dashboards do not use `kube_*` metrics. When the IDO
+`<cluster>-metrics` Service selects the primary only, replication is shown from the primary (`pg_stat_replication`) and the
+standby-side panels stay empty.
+
 ## Maintainers
 
 | Name | Email | Url |
@@ -78,6 +255,9 @@ Kubernetes: `>=1.24.0-0`
 | https://charts.bitnami.com/bitnami | postgresql | 12.1.3 |
 | https://charts.bitnami.com/bitnami | zookeeper | 11.0.0 |
 | https://cloudnative-pg.github.io/charts | cloudnative-pg | 0.29.1 |
+| https://cloudnative-pg.github.io/charts | plugin-barman-cloud | 0.9.0 |
+| https://charts.jetstack.io | cert-manager | v1.21.3 |
+| https://charts.enix.io | x509-certificate-exporter | 4.2.6 |
 | https://downloads.apache.org/flink/flink-kubernetes-operator-1.15.0 | flink-kubernetes-operator | 1.15.0 |
 | https://fluent.github.io/helm-charts | fluent-bit | 0.48.0 |
 | https://grafana.github.io/helm-charts | alloy | 1.13.0 |
@@ -98,6 +278,8 @@ Kubernetes: `>=1.24.0-0`
 |-----|------|---------|-------------|
 | argo-cd | object | `{"applicationSet":{"enabled":false},"configs":{"params":{"server.insecure":true,"server.rootpath":"/argocd"}},"controller":{"nodeSelector":{}},"crds":{"keep":false},"dex":{"enabled":false},"enabled":true,"fullnameOverride":"argocd","notifications":{"enabled":false},"redis":{"nodeSelector":{}},"repoServer":{"nodeSelector":{}},"server":{"nodeSelector":{},"service":{"type":"NodePort"}}}` | -------------------  This section enables and configures Argo CD, a GitOps continuous delivery tool for Kubernetes.  Key Features: - Automated application deployment and synchronization from Git repositories - Declarative configuration using Kubernetes manifests - Visual UI for managing applications and observing their state - Optional integration with Dex for authentication and authorization - Customizable server settings (root path, security) - Node selector configuration for different Argo CD components  Note: Review and adjust settings for production environments. |
 | backupManager | object | `{"affinity":{},"enabled":false,"env":{},"image":{"pullPolicy":"Always","repository":"radiantone/eoc-backup-manager","tag":"1.18.2"},"imagePullSecrets":[],"log":{"format":"json","level":"info"},"nodeSelector":{},"podAnnotations":{},"podSecurityContext":{},"podsWaitTimeout":"5m","replicas":1,"resources":{"limits":{"cpu":"250m","memory":"512Mi"},"requests":{"cpu":"250m","memory":"256Mi"}},"securityContext":{},"service":{"containerPort":8080,"port":80,"type":"ClusterIP"},"tolerations":[],"webhook":{"backup":{"timeout":"1h","url":""},"enabled":false,"restore":{"timeout":"1h","url":""},"syncPeriod":"1m"}}` | --------------------------------------------------------------- |
+| barmanCloudTls | object | `{"create":false,"server":{"tlsCrt":"","tlsKey":"","caCrt":""},"client":{"tlsCrt":"","tlsKey":"","caCrt":""}}` | Backup mode B: the barman-cloud-server-tls and barman-cloud-client-tls Secrets of the Barman Cloud Plugin, rendered from PEM values when create is true. Never generated. |
+| cert-manager | object | `{"enabled":false,"crds":{"enabled":false},"nodeSelector":{},"webhook":{"nodeSelector":{}},"cainjector":{"nodeSelector":{}},"startupapicheck":{"nodeSelector":{}}}` | Optional cert-manager, issues the Barman Cloud Plugin certificates (backup mode A). Enable it in an upgrade before the plugin. CRDs installed by the crds-installer Job. |
 | cloudnative-pg | object | `{"affinity":{},"config":{"create":true,"data":{"INHERITED_ANNOTATIONS":"meta.helm.sh/*, helm.sh/*","INHERITED_LABELS":"app.kubernetes.io/*, radiantlogic.io/*"},"name":"cnpg-controller-manager-config"},"enabled":false,"fullnameOverride":"cnpg","nodeSelector":{},"tolerations":[]}` | --------------------------------------------------------------- |
 | curator | object | `{"client":{"certificate":"","client_cert":"","client_key":"","hosts":["elasticsearch-master"],"master_only":false,"password":"","port":9200,"ssl_no_validate":true,"timeout":300,"use_ssl":false,"username":""},"cronjob":{"annotations":{},"concurrencyPolicy":"","failedJobsHistoryLimit":"","jobRestartPolicy":"Never","labels":{},"schedule":"0 0 * * *","startingDeadlineSeconds":"","successfulJobsHistoryLimit":""},"dryrun":false,"enabled":true,"hooks":{"install":false,"upgrade":false},"logging":{"blacklist":["elasticsearch","urllib3"],"logfile":"","logformat":"default","loglevel":"INFO"},"logs":[{"name":"vds_server.log"},{"name":"vds_server_access.log"},{"name":"adap_access.log"},{"name":"adap.log"},{"name":"web.log"},{"name":"web_access.log"},{"name":"event.log"},{"name":"periodiccache.log"},{"name":"admin_rest_api_access.log"},{"name":"sync_engine.log"},{"name":"alerts.log"},{"name":"approvals_audit.log"},{"name":"scim.log"},{"name":"audit.log"},{"name":"internal-container.log"}],"nodeSelector":{},"pod":{"annotations":{}},"priorityClassName":"","psp":{"create":false},"rbac":{"enabled":false},"resources":{},"securityContext":{"runAsUser":16},"serviceAccount":{"annotations":{},"create":false}}` | ------------------ This section controls the behavior of Elasticsearch Curator, a tool for managing Elasticsearch indices. Curator can perform actions like deleting, closing, or creating indices based on configured filters. |
 | curator.client | object | `{"certificate":"","client_cert":"","client_key":"","hosts":["elasticsearch-master"],"master_only":false,"password":"","port":9200,"ssl_no_validate":true,"timeout":300,"use_ssl":false,"username":""}` | --------------------------- Specify the connection details for your Elasticsearch cluster. |
@@ -134,12 +316,15 @@ Kubernetes: `>=1.24.0-0`
 | opensearch-dashboards.service.port | int | `5601` |  |
 | opensearch-dashboards.service.type | string | `"ClusterIP"` |  |
 | pgadmin4 | object | `{"enabled":true,"env":{"contextPath":"/pgadmin4"},"fullnameOverride":"pgadmin4","nodeSelector":{},"persistentVolume":{"enabled":false}}` | --------------------  This section enables deployment of pgAdmin4, a web-based administration tool for PostgreSQL databases.  Key Features: - Single-pod deployment of pgAdmin4 - Configurable context path for web access - Option to enable persistent storage for configuration data - Customizable node selection for pod placement  Note: Persistent storage is disabled by default. Enable it if you need to preserve pgAdmin4 configuration data across pod restarts. |
+| plugin-barman-cloud | object | `{"enabled":false,"fullnameOverride":"barman-cloud","image":{"registry":"docker.io","repository":"radiantone/cgr-plugin-barman-cloud","tag":"0.16"},"sidecarImage":{"registry":"docker.io","repository":"radiantone/cgr-plugin-barman-cloud-sidecar","tag":"0.16"},"crds":{"create":false},"additionalArgs":["--metrics-bind-address=:8080","--metrics-secure=false"],"certificate":{"createIssuer":true,"createClientCertificate":true,"createServerCertificate":true},"resources":{},"nodeSelector":{},"tolerations":[],"affinity":{}}` | Barman Cloud Plugin 0.16 for CloudNativePG (native backup and WAL archiving). Needs cloudnative-pg.enabled. ObjectStore CRD installed by the crds-installer Job. |
 | postgresql | object | `{"databases":{"eoc":{"databaseName":"eocdb","password":"TSXojYsPF4AeZgTq","schema":"eoc","user":"eocadmin"},"sdc":{"databaseName":"agentsdb","password":"iJukleKLG9fNihIQ","schema":"agents","user":"agentsadmin"}},"enabled":true,"fullnameOverride":"postgresql","primary":{"initdb":{"scriptsConfigMap":"postgres-init-script"},"nodeSelector":{},"persistence":{"size":"10Gi"}}}` | -------------------------------  This section enables deployment and configuration of a PostgreSQL database cluster.  Key Features: - Single-node PostgreSQL deployment (can be expanded in more advanced scenarios) - Persistent storage for database data - Customizable initialization scripts via ConfigMap - Predefined databases for EOC and SDC applications - Option to configure backups to S3 (commented out by default)  Important Considerations: - Adjust storage size (`persistence.size`) to match your needs. - Securely manage database credentials (e.g., using Kubernetes Secrets). - If enabling backups, ensure proper S3 configuration and credentials. |
 | prometheus | object | `{"alertmanager":{"enabled":false},"configmapReload":{"prometheus":{"enabled":false}},"enabled":true,"kubeStateMetrics":{"enabled":false},"nodeExporter":{"enabled":false},"pushgateway":{"extraArgs":{"web.enable-admin-api":true},"fullnameOverride":"prometheus-pushgateway","nodeSelector":{}},"server":{"extraFlags":["web.enable-lifecycle","web.route-prefix=/","web.external-url=http://prometheus-server/prometheus/","web.enable-admin-api"],"fullnameOverride":"prometheus-server","nodeSelector":{},"persistentVolume":{"size":"8Gi"},"statefulSet":{"enabled":true}}}` | --------------------------------------  This section enables deployment and configuration of Prometheus components:  - Prometheus Server: Core time-series database for metrics collection and querying. - Pushgateway (Optional):  Allows ephemeral and batch jobs to expose metrics. - Node Exporter, Kube State Metrics, Alertmanager (Optional): Additional components for node-level metrics, Kubernetes state metrics, and alerting respectively.  Key Features: - Customizable flags for Prometheus Server - Persistent storage options for Prometheus Server - Ability to enable/disable individual components - Configurable nodeSelectors for pod placement  Note: Ensure correct external URL for Prometheus Server and adjust storage as needed. |
 | shellinabox | object | `{"affinity":{},"enabled":true,"image":{"pullPolicy":"IfNotPresent","repository":"sspreitzer/shellinabox","tag":"ubuntu"},"imagePullSecrets":[],"nodeSelector":{},"podAnnotations":{},"podSecurityContext":{},"replicaCount":1,"resources":{},"securityContext":{},"service":{"port":8080,"type":"ClusterIP"},"tolerations":[]}` | ----------------------  This section enables deployment of Shellinabox, a web-based SSH terminal emulator.  Key Features: - Single-pod deployment of Shellinabox - Customizable Docker image repository and tag - Configurable service type and port for access - Optional settings for pod and container security - Resource management options for CPU and memory - Node selection, tolerations, and affinity controls for pod scheduling  Note: Review and adjust security settings based on your environment's requirements. |
 | slamd | object | `{"affinity":{},"autoscaling":{"enabled":false,"maxReplicas":100,"minReplicas":1,"targetCPUUtilizationPercentage":80},"client":{"affinity":{},"autoscaling":{"enabled":false,"maxReplicas":100,"minReplicas":1,"targetCPUUtilizationPercentage":80},"image":{"pullPolicy":"IfNotPresent","repository":"pgodey/slamd-client","tag":"latest"},"nodeSelector":{},"podAnnotations":{},"podSecurityContext":{},"replicaCount":0,"resources":{},"securityContext":{},"tolerations":[]},"enabled":true,"image":{"pullPolicy":"IfNotPresent","repository":"pgodey/slamd","tag":"latest"},"imagePullSecrets":[],"nodeSelector":{},"podAnnotations":{},"podSecurityContext":{},"replicaCount":1,"resources":{},"securityContext":{},"service":{"port":80,"type":"ClusterIP"},"tolerations":[]}` | ------------------  This section enables deployment of SLAMD, a tool for load testing and benchmarking LDAP directories.  Key Features: - Deploy SLAMD server and optionally client instances - Customize image versions and pull policies - Configure pod and container security settings - Define resource requests and limits for SLAMD components - Optionally enable autoscaling based on CPU utilization - Configure node selectors, tolerations, and affinity for pod placement  Note: Review and adjust settings according to your testing requirements. |
 | smtp | object | `{"affinity":{},"enabled":true,"image":{"pullPolicy":"IfNotPresent","repository":"bytemark/smtp","tag":"latest"},"imagePullSecrets":[],"nodeSelector":{},"podAnnotations":{},"podSecurityContext":{},"relay":{"enabled":true,"host":"smtp.sendgrid.net","password":"","port":"587","username":""},"replicaCount":1,"resources":{},"securityContext":{},"service":{"port":8080,"type":"ClusterIP"},"tolerations":[]}` | ----------------------  This section enables deployment of an SMTP relay container to send emails from within the Kubernetes cluster.  Key Features: - Single-pod deployment of SMTP relay - Configurable SMTP relay host, port, and authentication credentials - Customizable Docker image repository and tag - Configurable service type and port for access - Optional settings for pod and container security - Resource management options for CPU and memory - Node selection, tolerations, and affinity controls for pod scheduling  Note: Ensure correct SMTP relay credentials and adjust security settings based on your environment's requirements. |
 | velero | object | `{"backupStorage":{"bucket":"","prefix":null,"region":"","validationFrequency":"1h"},"cleanUpCRDs":true,"configuration":{"backupStorageLocation":"nil","defaultBackupTTL":"168h","garbageCollectionFrequency":"1h","volumeSnapshotLocation":"nil"},"credentials":{"useSecret":false},"enabled":false,"fullnameOverride":"velero","initContainers":[{"image":"velero/velero-plugin-for-aws:v1.10.1","imagePullPolicy":"IfNotPresent","name":"velero-plugin-for-aws","volumeMounts":[{"mountPath":"/target","name":"plugins"}]}],"nodeSelector":{}}` | ----------------------------------------------  This section enables deployment of Velero, a Kubernetes backup and disaster recovery tool.  Key Features: - Backup and restore Kubernetes resources and persistent volumes - Scheduled backups with configurable frequency and retention policies - Support for various backup storage providers (e.g., AWS S3, Azure Blob Storage, etc.) - Plugin system for extending functionality  Key Configuration: - `backupStorage`: Define the storage location for backups (e.g., S3 bucket). - `credentials`: Configure credentials for the backup storage provider (if needed). - `defaultBackupTTL`: Set the default retention period for backups.  Note: Ensure proper configuration of backup storage and credentials for successful operation. |
+| x509-certificate-exporter | object | `{"fullnameOverride":"x509-certificate-exporter","secretsExporter":{"includeSecrets":["barman-cloud-server-tls","barman-cloud-client-tls"],"includeNamespaces":[],"nodeSelector":{}},"hostPathsExporter":{"daemonSets":{}},"prometheusServiceMonitor":{"create":false},"prometheusRules":{"create":false},"service":{"annotations":{"prometheus.io/scrape":"true","prometheus.io/port":"9793","prometheus.io/path":"/metrics"}}}` | Configuration of the x509 certificate exporter (switch: x509Exporter.enabled). Watches the two Barman Cloud Plugin TLS Secrets. |
+| x509Exporter.enabled | bool | `false` | Deploys x509-certificate-exporter: expiry metrics of the Barman Cloud Plugin certificates in backup mode B. |
 | zookeeper.enabled | bool | `false` |  |
 | zookeeper.fullnameOverride | string | `"zookeeper"` |  |
 | zookeeper.nodeSelector | object | `{}` |  |

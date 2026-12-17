@@ -20,6 +20,10 @@ need no change: every change is in the chart's dependencies and defaults.
 | Elasticsearch | `7.17.25` | `7.17.29` |
 | Kibana | `7.17.25` | `7.17.29` |
 | Curator | 24 log prefixes | 25 (adds `connector.log`) |
+| Barman Cloud Plugin (CNPG backup) | — | `0.16.0`, chart `plugin-barman-cloud` `0.9.0` (off by default) |
+| cert-manager | — | chart `v1.21.3` (optional, off by default) |
+| x509-certificate-exporter | — | chart `4.2.6` (optional, off by default) |
+| CloudNativePG dashboards | — | 3 (when `cloudnative-pg.enabled`) |
 
 ### Grafana
 
@@ -46,6 +50,37 @@ need no change: every change is in the chart's dependencies and defaults.
 - `curator.logs` is a list, so an environment that overrides the list does not inherit the new entry.
 - The first Curator run after the upgrade deletes the whole backlog for that prefix.
 
+### CloudNativePG native backup (IDO-1252)
+
+Everything below is off by default. It provides, in EOC, the dependencies of the high availability and native backup of
+the IDO CloudNativePG clusters. Details and procedures: chart README, section *Barman Cloud Plugin (CNPG backup)*.
+
+- **Barman Cloud Plugin** `0.16.0` (chart `cnpg/plugin-barman-cloud` `0.9.0`), `plugin-barman-cloud.enabled`. Deployed in
+  the release namespace, next to the CNPG operator, which must be enabled (`cloudnative-pg.enabled`); the plugin requires
+  CNPG `>= 1.30`, this chart ships `1.30.1`, and Kubernetes `>= 1.29`. Images `radiantone/cgr-plugin-barman-cloud:0.16` and
+  sidecar `radiantone/cgr-plugin-barman-cloud-sidecar:0.16` (`-fips` variants documented). The `ObjectStore` CRD
+  (`objectstores.barmancloud.cnpg.io`) is installed by the `crds-installer` Job, like the other CRDs.
+- **Certificates of the plugin**, two modes:
+  - **A**, cert-manager issues them (plugin default). `cert-manager.enabled` deploys cert-manager `v1.21.3`, its CRDs through
+    the `crds-installer` Job. Enable cert-manager in an upgrade before the plugin; the chart refuses mode A when the
+    `cert-manager.io/v1` API is missing.
+  - **B**, no cert-manager: `plugin-barman-cloud.certificate.create*: false`, and the `barman-cloud-server-tls` /
+    `barman-cloud-client-tls` Secrets come either from `barmanCloudTls` (PEM values, never generated, so Helm and ArgoCD
+    render the same manifests) or from outside the chart. Certificate script and rotation procedure in the README.
+    `x509Exporter.enabled` deploys `x509-certificate-exporter` `4.2.6`, which exposes the expiry of the two Secrets.
+- **Metrics**: the plugin exposes its controller-runtime metrics on `:8080` (`--metrics-bind-address=:8080
+  --metrics-secure=false`), scraped through a new annotated Service `barman-cloud-metrics`. The CNPG operator was already
+  scraped through the `cnpg-operator-metrics` Service; no pod annotation is added, to avoid scraping it twice.
+  cert-manager pods carry their own `prometheus.io/*` annotations; the exporter Service is annotated.
+- **Dashboards** (folder `Database`, when `grafana.enabled` and `cloudnative-pg.enabled`): *CNPG - Backup & WAL archiving*,
+  *CNPG - Cluster HA*, *CNPG - Operator & Barman Cloud Plugin*, under `dashboards/cnpg/`. Each has an *Active CNPG alerts*
+  panel (`ALERTS{alertname=~"CNPG.*"}`): Alertmanager stays disabled, alerts are visible but nobody is notified.
+- **Not in this release**: the CNPG alerting rules. They will go in `prometheus.serverFiles."alerting_rules.yml"` (placeholder
+  comment in `values.yaml`); until then the *Active CNPG alerts* panels stay empty.
+- `crds-installer`: an entry can pass `set_values` to `helm template` (cert-manager renders its CRDs only with
+  `crds.enabled=true`).
+- CI: the lint job adds the `jetstack` and `enix` Helm repositories.
+
 ### Dashboards
 
 - IDDM dashboards: the node memory tile no longer shows red on healthy nodes.
@@ -54,7 +89,9 @@ need no change: every change is in the chart's dependencies and defaults.
 
 Rendered with an existing environment values file, the manifests differ in the `grafana` Deployment, Service
 and ConfigMap, the `kibana` Deployment, the `elasticsearch-master` StatefulSet, the `curator-config` ConfigMap
-and the two IDDM dashboard ConfigMaps. No selector changes, no volume changes.
+and the two IDDM dashboard ConfigMaps. No selector changes, no volume changes. The `crds-installer` ConfigMaps (hooks) gain
+the plugin and cert-manager entries, disabled unless those components are enabled. With `cloudnative-pg.enabled`, three
+dashboard ConfigMaps are added.
 
 ## [common-services 2.0.3] — 2026-07-24
 
