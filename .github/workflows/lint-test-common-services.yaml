@@ -68,6 +68,8 @@ jobs:
           helm repo add fluent https://fluent.github.io/helm-charts
           helm repo add velero https://vmware-tanzu.github.io/helm-charts
           helm repo add cnpg https://cloudnative-pg.github.io/charts
+          helm repo add jetstack https://charts.jetstack.io
+          helm repo add enix https://charts.enix.io
           helm repo add velero-ui https://helm.otwld.com
           helm repo add flink-kubernetes-operator https://downloads.apache.org/flink/flink-kubernetes-operator-1.15.0
 

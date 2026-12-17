@@ -1,6 +1,8 @@
 {{- $cnpgDependency := include "common-services.getDependency" (dict "name" "cloudnative-pg" "context" .) | fromJson -}}
 {{- $flinkDependency := include "common-services.getDependency" (dict "name" "flink-kubernetes-operator" "context" .) | fromJson -}}
 {{- $veleroDependency := include "common-services.getDependency" (dict "name" "velero" "context" .) | fromJson -}}
+{{- $barmanCloudDependency := include "common-services.getDependency" (dict "name" "plugin-barman-cloud" "context" .) | fromJson -}}
+{{- $certManagerDependency := include "common-services.getDependency" (dict "name" "cert-manager" "context" .) | fromJson -}}
 
 apiVersion: v1
 kind: ConfigMap
@@ -21,6 +23,24 @@ data:
       chart_name: cloudnative-pg
       crd_pattern: "\\.postgresql\\.cnpg\\.io"
       enabled: {{ index .Values "cloudnative-pg" "enabled" }}
+    # Barman Cloud Plugin: ObjectStore CRD (objectstores.barmancloud.cnpg.io), IDO-1252
+    - name: plugin-barman-cloud
+      action: install
+      repository: {{ $barmanCloudDependency.repository | quote }}
+      version: {{ $barmanCloudDependency.version | quote }}
+      chart_name: plugin-barman-cloud
+      crd_pattern: "\\.barmancloud\\.cnpg\\.io"
+      enabled: {{ index .Values "plugin-barman-cloud" "enabled" }}
+    # cert-manager CRDs (*.cert-manager.io, *.acme.cert-manager.io). The chart renders them only
+    # with crds.enabled=true.
+    - name: cert-manager
+      action: install
+      repository: {{ $certManagerDependency.repository | quote }}
+      version: {{ $certManagerDependency.version | quote }}
+      chart_name: cert-manager
+      crd_pattern: "\\.cert-manager\\.io"
+      set_values: "crds.enabled=true"
+      enabled: {{ index .Values "cert-manager" "enabled" }}
     - name: velero
       action: install
       repository: {{ $veleroDependency.repository | quote}}

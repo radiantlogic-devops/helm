@@ -1,0 +1,30 @@
+{{- /*
+  Barman Cloud Plugin metrics (controller-runtime, :8080, enabled by the --metrics-bind-address
+  argument in values). Scraped through the prometheus.io/* annotations, like the CNPG operator
+  (templates/cnpg/service.yaml).
+*/ -}}
+{{- $plugin := index .Values "plugin-barman-cloud" -}}
+{{- if $plugin.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: barman-cloud-metrics
+  namespace: {{ $plugin.namespaceOverride | default .Release.Namespace }}
+  labels:
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: monitoring
+    app: database
+  annotations:
+    prometheus.io/path: "/metrics"
+    prometheus.io/port: "8080"
+    prometheus.io/scrape: "true"
+spec:
+  type: ClusterIP
+  ports:
+    - name: metrics
+      protocol: TCP
+      port: 8080
+      targetPort: 8080
+  selector:
+    app.kubernetes.io/name: plugin-barman-cloud
+{{- end }}

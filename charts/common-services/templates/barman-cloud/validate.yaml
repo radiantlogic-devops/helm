@@ -1,0 +1,21 @@
+{{- /*
+  Barman Cloud Plugin: render-time checks (IDO-1252). This file renders no object.
+*/ -}}
+{{- $plugin := index .Values "plugin-barman-cloud" -}}
+{{- $tls := .Values.barmanCloudTls | default dict -}}
+{{- if $plugin.enabled }}
+  {{- /* The operator discovers the plugin through a Service in its own namespace. */ -}}
+  {{- if not (or (index .Values "cloudnative-pg" "enabled") $plugin.namespaceOverride) }}
+    {{- fail "plugin-barman-cloud.enabled requires the CNPG operator in the same namespace: set cloudnative-pg.enabled=true, or plugin-barman-cloud.namespaceOverride to the namespace of the operator." }}
+  {{- end }}
+  {{- $cert := $plugin.certificate | default dict -}}
+  {{- $modeA := or $cert.createIssuer $cert.createClientCertificate $cert.createServerCertificate -}}
+  {{- if and $modeA $tls.create }}
+    {{- fail "barmanCloudTls.create=true (backup mode B) conflicts with plugin-barman-cloud.certificate.create*=true (mode A, cert-manager): both would own the barman-cloud-*-tls Secrets. For mode B set plugin-barman-cloud.certificate.createIssuer, createClientCertificate and createServerCertificate to false." }}
+  {{- end }}
+  {{- if and $modeA (not (.Capabilities.APIVersions.Has "cert-manager.io/v1")) }}
+    {{- fail "plugin-barman-cloud: backup mode A needs cert-manager (API cert-manager.io/v1 not found). Either install cert-manager first (cert-manager.enabled=true with plugin-barman-cloud.enabled=false, then enable the plugin in a second upgrade), or use mode B: set plugin-barman-cloud.certificate.createIssuer, createClientCertificate and createServerCertificate to false and provide the barman-cloud-server-tls and barman-cloud-client-tls Secrets (README, section Barman Cloud Plugin). Offline rendering: pass --api-versions cert-manager.io/v1." }}
+  {{- end }}
+{{- else if $tls.create }}
+  {{- fail "barmanCloudTls.create=true requires plugin-barman-cloud.enabled=true." }}
+{{- end }}
