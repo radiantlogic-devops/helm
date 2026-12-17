@@ -57,8 +57,9 @@ the IDO CloudNativePG clusters. Details and procedures: chart README, section *B
 
 - **Barman Cloud Plugin** `0.16.0` (chart `cnpg/plugin-barman-cloud` `0.9.0`), `plugin-barman-cloud.enabled`. Deployed in
   the release namespace, next to the CNPG operator, which must be enabled (`cloudnative-pg.enabled`); the plugin requires
-  CNPG `>= 1.30`, this chart ships `1.30.1`, and Kubernetes `>= 1.29`. Images `radiantone/cgr-plugin-barman-cloud:0.16` and
-  sidecar `radiantone/cgr-plugin-barman-cloud-sidecar:0.16` (`-fips` variants documented). The `ObjectStore` CRD
+  CNPG `>= 1.30`, this chart ships `1.30.1`, and Kubernetes `>= 1.29`. Upstream images
+  `ghcr.io/cloudnative-pg/plugin-barman-cloud[-sidecar]:v0.16.0` by default; the Radiant builds
+  `radiantone/cgr-plugin-barman-cloud[-sidecar][-fips]:0.16` are listed, commented, in `values.yaml`. The `ObjectStore` CRD
   (`objectstores.barmancloud.cnpg.io`) is installed by the `crds-installer` Job, like the other CRDs.
 - **Certificates of the plugin**, two modes:
   - **A**, cert-manager issues them (plugin default). `cert-manager.enabled` deploys cert-manager `v1.21.3`, its CRDs through

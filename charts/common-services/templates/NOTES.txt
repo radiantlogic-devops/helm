@@ -188,7 +188,10 @@ Deployed Resources in namespace {{ .Release.Namespace }}:
 {{- $pbc := index .Values "plugin-barman-cloud" }}
 {{- $pbcCert := $pbc.certificate | default dict }}
 - Barman Cloud Plugin (CNPG backup)
-  Image: {{ $pbc.image.repository }}:{{ $pbc.image.tag }}, sidecar {{ $pbc.sidecarImage.repository }}:{{ $pbc.sidecarImage.tag }}
+  {{- $pbcImage := $pbc.image | default dict }}
+  {{- $pbcSidecar := $pbc.sidecarImage | default dict }}
+  Image: {{ $pbcImage.registry | default "ghcr.io" }}/{{ $pbcImage.repository | default "cloudnative-pg/plugin-barman-cloud" }}:{{ $pbcImage.tag | default "chart appVersion" }}
+  Sidecar: {{ $pbcSidecar.registry | default "ghcr.io" }}/{{ $pbcSidecar.repository | default "cloudnative-pg/plugin-barman-cloud-sidecar" }}:{{ $pbcSidecar.tag | default "chart appVersion" }}
   {{- if or $pbcCert.createIssuer $pbcCert.createClientCertificate $pbcCert.createServerCertificate }}
   Certificates: mode A, issued by cert-manager (Certificates barman-cloud-server and barman-cloud-client)
   {{- else if (.Values.barmanCloudTls).create }}
