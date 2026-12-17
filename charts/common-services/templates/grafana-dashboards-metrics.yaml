@@ -241,6 +241,32 @@ data:
 {{- end }}
 
 {{/* ----------------------------------------------------------------------------
+    CloudNativePG Dashboards (IDO-1252): one ConfigMap per file of dashboards/cnpg
+    - cnpg-backup-wal       D-1 Backup & WAL archiving
+    - cnpg-cluster-ha       D-2 Cluster HA
+    - cnpg-operator-plugin  D-3 Operator & Barman Cloud Plugin
+    Condition: cloudnative-pg.enabled = true
+    Metrics: cnpg_* and barman_cloud_cloudnative_pg_io_* from the <cluster>-metrics
+    Service of each IDO cluster; controller-runtime metrics of the operator and the
+    plugin (cnpg-operator-metrics, barman-cloud-metrics Services); kubelet volume stats
+    ---------------------------------------------------------------------------- */}}
+{{- if and (.Values.grafana.enabled) (index .Values "cloudnative-pg" "enabled") }}
+{{- range $path, $_ := .Files.Glob "dashboards/cnpg/*.json" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ base $path | trimSuffix ".json" }}-dashboard
+  labels:
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: "Database"
+data:
+{{ ($.Files.Glob $path).AsConfig | indent 2 }}
+---
+{{- end }}
+{{- end }}
+
+{{/* ----------------------------------------------------------------------------
     Loki Dashboard
     Condition: loki.enabled = true
     Metrics: loki_* log aggregation metrics
