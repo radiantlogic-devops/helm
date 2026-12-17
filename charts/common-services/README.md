@@ -18,6 +18,13 @@ See the repository root [`CHANGELOG.md`](../../CHANGELOG.md) for the full common
   See [Barman Cloud Plugin (CNPG backup)](#barman-cloud-plugin-cnpg-backup)
 - Grafana dashboards for CloudNativePG (folder `Database`, when `cloudnative-pg.enabled`): Backup & WAL archiving, Cluster HA,
   Operator & Barman Cloud Plugin
+- CloudNativePG chart `0.30.0` / operator `1.31.0`: one-time rolling restart of every PostgreSQL cluster when the operator
+  is upgraded (see the root `CHANGELOG.md`)
+- Loki chart `22.3.0` / app `3.7.11`: the gateway no longer routes Loki's operational endpoints (`/flush`, `/ring`,
+  `/config`, ...), and its image moves to `docker.io/nginx/nginx-unprivileged`
+- Alloy chart `1.17.0` / app `v1.23.0`
+- Velero chart `12.2.6` / app `1.18.2` (unchanged)
+- Flink Kubernetes Operator `1.16.1`: the operator configuration is mounted as `config.yaml` only
 
 ## What's New in 2.0.3
 
@@ -81,7 +88,7 @@ creates the `ObjectStore` and the backups; this chart only provides the plugin a
 |------|-------|
 | Plugin | `0.16.0`, chart `cnpg/plugin-barman-cloud` `0.9.0` |
 | Images | Default: upstream `ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0`, sidecar `ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0`. Radiant builds, to set in `plugin-barman-cloud.image` / `sidecarImage` (commented example in `values.yaml`): `radiantone/cgr-plugin-barman-cloud[-fips]:0.16`, `radiantone/cgr-plugin-barman-cloud-sidecar[-fips]:0.16` |
-| Requires | CNPG operator `>= 1.30` (this chart: `1.30.1`), Kubernetes `>= 1.29`, `cloudnative-pg.enabled: true` |
+| Requires | CNPG operator `>= 1.30` (this chart: `1.31.0`), Kubernetes `>= 1.29`, `cloudnative-pg.enabled: true` |
 | CRD | `objectstores.barmancloud.cnpg.io`, installed by the `crds-installer` Job |
 | Objects | Deployment and ServiceAccount `barman-cloud`, Service `barman-cloud` (do not rename: the server certificate is issued for it), ConfigMap `plugin-barman-cloud-config`, ClusterRole `barman-cloud`, Service `barman-cloud-metrics` |
 | Per cluster | One plugin per Kubernetes cluster, like the operator (cluster-scoped RBAC with fixed names) |
@@ -254,23 +261,25 @@ Kubernetes: `>=1.24.0-0`
 | https://argoproj.github.io/argo-helm | argo-cd | 7.8.0 |
 | https://charts.bitnami.com/bitnami | postgresql | 12.1.3 |
 | https://charts.bitnami.com/bitnami | zookeeper | 11.0.0 |
-| https://cloudnative-pg.github.io/charts | cloudnative-pg | 0.29.1 |
+| https://cloudnative-pg.github.io/charts | cloudnative-pg | 0.30.0 |
 | https://cloudnative-pg.github.io/charts | plugin-barman-cloud | 0.9.0 |
 | https://charts.jetstack.io | cert-manager | v1.21.3 |
 | https://charts.enix.io | x509-certificate-exporter | 4.2.6 |
-| https://downloads.apache.org/flink/flink-kubernetes-operator-1.15.0 | flink-kubernetes-operator | 1.15.0 |
+| https://downloads.apache.org/flink/flink-kubernetes-operator-1.16.1 | flink-kubernetes-operator | 1.16.1 |
 | https://fluent.github.io/helm-charts | fluent-bit | 0.48.0 |
-| https://grafana.github.io/helm-charts | alloy | 1.13.0 |
-| https://grafana.github.io/helm-charts | grafana | 8.10.0 |
-| https://grafana-community.github.io/helm-charts | loki | 18.13.7 |
+| https://grafana.github.io/helm-charts | alloy | 1.17.0 |
+| https://grafana-community.github.io/helm-charts | grafana | 11.6.1 |
+| https://grafana-community.github.io/helm-charts | loki | 22.3.0 |
 | https://haproxytech.github.io/helm-charts | haproxy | 1.24.0 |
 | https://helm.elastic.co | elasticsearch | 7.17.3 |
 | https://helm.elastic.co | kibana | 7.17.3 |
+| https://helm.otwld.com | velero-ui | 0.x.x |
 | https://helm.runix.net | pgadmin4 | 1.13.8 |
 | https://opensearch-project.github.io/helm-charts | opensearch | 2.16.1 |
 | https://opensearch-project.github.io/helm-charts | opensearch-dashboards | 2.14.0 |
 | https://prometheus-community.github.io/helm-charts | prometheus | 20.2.1 |
-| https://vmware-tanzu.github.io/helm-charts | velero | 12.2.0 |
+| https://prometheus-community.github.io/helm-charts | prometheus-elasticsearch-exporter | 6.6.0 |
+| https://vmware-tanzu.github.io/helm-charts | velero | 12.2.6 |
 
 ## Values
 

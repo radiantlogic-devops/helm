@@ -71,7 +71,7 @@ jobs:
           helm repo add jetstack https://charts.jetstack.io
           helm repo add enix https://charts.enix.io
           helm repo add velero-ui https://helm.otwld.com
-          helm repo add flink-kubernetes-operator https://downloads.apache.org/flink/flink-kubernetes-operator-1.15.0
+          helm repo add flink-kubernetes-operator https://downloads.apache.org/flink/flink-kubernetes-operator-1.16.1
 
       - name: Run chart-testing (lint)
         run: ct lint --target-branch ${{ env.DEFAULT_BRANCH }}

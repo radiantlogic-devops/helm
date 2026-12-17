@@ -9,7 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Scope
 
 A small maintenance release on top of **common-services 2.0.3**. Existing environment `values.yaml` files
-need no change: every change is in the chart's dependencies and defaults.
+need no change: every change is in the chart's dependencies and defaults. Environments that pull images through a
+registry mirror must add the new Loki gateway image (see *Dependency updates*).
 
 | Component | 2.0.3 | 2.0.4 |
 |---|---|---|
@@ -20,6 +21,11 @@ need no change: every change is in the chart's dependencies and defaults.
 | Elasticsearch | `7.17.25` | `7.17.29` |
 | Kibana | `7.17.25` | `7.17.29` |
 | Curator | 24 log prefixes | 25 (adds `connector.log`) |
+| CloudNativePG | chart `0.29.1` / operator `1.30.1` | chart `0.30.0` / operator `1.31.0` |
+| Loki | chart `18.13.7` / app `3.7.8` | chart `22.3.0` / app `3.7.11` |
+| Alloy | chart `1.13.0` / app `v1.20.0` | chart `1.17.0` / app `v1.23.0` |
+| Velero | chart `12.2.0` / app `1.18.2` | chart `12.2.6` / app `1.18.2` |
+| Flink Kubernetes Operator | `1.15.0` | `1.16.1` |
 | Barman Cloud Plugin (CNPG backup) | — | `0.16.0`, chart `plugin-barman-cloud` `0.9.0` (off by default) |
 | cert-manager | — | chart `v1.21.3` (optional, off by default) |
 | x509-certificate-exporter | — | chart `4.2.6` (optional, off by default) |
@@ -50,6 +56,52 @@ need no change: every change is in the chart's dependencies and defaults.
 - `curator.logs` is a list, so an environment that overrides the list does not inherit the new entry.
 - The first Curator run after the upgrade deletes the whole backlog for that prefix.
 
+### Dependency updates
+
+Chart values need no change for any of these: the new upstream versions only add keys, and the chart renders with the
+existing values. The points below are changes of behavior.
+
+- **CloudNativePG** chart `0.30.0`, operator `1.31.0`. The `crds-installer` Job installs the CRDs of the new chart.
+  - Upgrading the operator triggers a **one-time rolling update of every PostgreSQL cluster**: the liveness probe now has
+    its own short termination grace period, and instance Pods no longer mount the ServiceAccount token automatically
+    (containers that need the API get it through a projected volume). Plan the upgrade accordingly.
+  - On **new** clusters and new databases, `CONNECT` is revoked from `PUBLIC`: an application role must own the database
+    or be granted `CONNECT` (for example through `Database.spec.permissions`). Existing databases are not changed.
+  - `.spec.smartShutdownTimeout` now defaults to `0` (was `180`) on new clusters; existing clusters keep their value.
+  - `.spec.minSyncReplicas`, `.spec.maxSyncReplicas` and `.spec.postgresql.syncReplicaElectionConstraint` are deprecated
+    (removal in 1.33) in favor of `.spec.postgresql.synchronous`, and so are the `min` / `max` values of
+    `cnpg_collector_sync_replicas`. The CNPG dashboards use `observed` / `expected` only.
+  - New instances are bootstrapped by an init container instead of a Job.
+  - The operator ClusterRole gains `patch` on `pods/resize`.
+- **Loki** chart `22.3.0` (from `18.13.7`), app `3.7.11`.
+  - Chart 19: annotations and labels of `loki.serviceAnnotations` no longer apply to the headless Services. The
+    `loki-{read,write,backend}-headless` Services lose their `prometheus.io/*` annotations, so Prometheus no longer scrapes
+    those pods twice.
+  - Chart 20: the MinIO subchart is removed (not used here), and the values schema rejects unknown top-level keys under
+    `loki`.
+  - Chart 22: the gateway no longer routes Loki's operational endpoints (`/flush`, `/ingester/*`, `/ring`,
+    `/distributor/ring`, `/memberlist`, `/config`, ...); reach them with `kubectl port-forward` to a Loki pod. `/ui` is
+    routed as `/ui/` only. The Grafana data source (`http://loki-gateway`) is not affected.
+  - Gateway images: `docker.io/nginxinc/nginx-unprivileged:1.31-alpine` becomes
+    `docker.io/nginx/nginx-unprivileged:1.31.11-alpine3.24`, and `ghcr.io/jkroepke/access-log-exporter` goes from `0.4.21`
+    to `1.0.5`. Memcached `1.6.47`, memcached-exporter `v0.18.0`, k8s-sidecar `2.16.0`.
+- **Alloy** chart `1.17.0`, app `v1.23.0`. The breaking changes of Alloy `v1.21` to `v1.23` concern `otelcol.*`, the Kafka
+  components and `loki.enrich`, which the chart's configuration does not use. Config reloader `v0.94.2`.
+- **Velero** chart `12.2.6`, app unchanged (`1.18.2`). The Deployment gains a `POD_NAME` environment variable.
+- **Flink Kubernetes Operator** `1.16.1` (from `1.15.0`), repository
+  `https://downloads.apache.org/flink/flink-kubernetes-operator-1.16.1`. Apache removes a release from `downloads.apache.org`
+  once a newer one is out (1.16.0 is already gone): the dependency URL must then move to `archive.apache.org`, or
+  `helm dependency build` and the `crds-installer` Job fail. The CI lint job adds the repository with the same URL.
+  - The operator ConfigMap now holds a single `config.yaml` key, mounted under that name; the `flink-conf.yaml` key is
+    gone. The resulting operator configuration is unchanged, except that the defaults `taskmanager.numberOfTaskSlots: 1` and
+    `parallelism.default: 1` are no longer listed (they are Flink's own defaults). A manual edit of the ConfigMap now goes
+    under `config.yaml`.
+  - The CRDs, installed by the `crds-installer` Job, only gain fields (among them Kubernetes-native pod resource
+    requirements) and stay `v1beta1`.
+  - Supported Flink versions: 2.3, 2.2, 2.1, 2.0, 1.20 and 1.19 (2.3 added, none dropped).
+  - The autoscaler aligns parallelism with the new `BALANCED` mode by default (was `EVENLY_SPREAD`); only jobs that
+    enable the autoscaler are concerned.
+
 ### CloudNativePG native backup (IDO-1252)
 
 Everything below is off by default. It provides, in EOC, the dependencies of the high availability and native backup of
@@ -57,7 +109,7 @@ the IDO CloudNativePG clusters. Details and procedures: chart README, section *B
 
 - **Barman Cloud Plugin** `0.16.0` (chart `cnpg/plugin-barman-cloud` `0.9.0`), `plugin-barman-cloud.enabled`. Deployed in
   the release namespace, next to the CNPG operator, which must be enabled (`cloudnative-pg.enabled`); the plugin requires
-  CNPG `>= 1.30`, this chart ships `1.30.1`, and Kubernetes `>= 1.29`. Upstream images
+  CNPG `>= 1.30`, this chart ships `1.31.0`, and Kubernetes `>= 1.29`. Upstream images
   `ghcr.io/cloudnative-pg/plugin-barman-cloud[-sidecar]:v0.16.0` by default; the Radiant builds
   `radiantone/cgr-plugin-barman-cloud[-sidecar][-fips]:0.16` are listed, commented, in `values.yaml`. The `ObjectStore` CRD
   (`objectstores.barmancloud.cnpg.io`) is installed by the `crds-installer` Job, like the other CRDs.
@@ -90,7 +142,8 @@ the IDO CloudNativePG clusters. Details and procedures: chart README, section *B
 
 Rendered with an existing environment values file, the manifests differ in the `grafana` Deployment, Service
 and ConfigMap, the `kibana` Deployment, the `elasticsearch-master` StatefulSet, the `curator-config` ConfigMap
-and the two IDDM dashboard ConfigMaps. No selector changes, no volume changes. The `crds-installer` ConfigMaps (hooks) gain
+and the two IDDM dashboard ConfigMaps. No selector changes, no volume changes. When enabled, the CloudNativePG,
+Loki, Alloy, Velero and Flink operator workloads change their images (and the objects listed in *Dependency updates*). The `crds-installer` ConfigMaps (hooks) gain
 the plugin and cert-manager entries, disabled unless those components are enabled. With `cloudnative-pg.enabled`, three
 dashboard ConfigMaps are added.
 
