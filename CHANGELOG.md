@@ -136,8 +136,17 @@ the IDO CloudNativePG clusters. Details and procedures: chart README, section *B
 - **Dashboards** (folder `Database`, when `grafana.enabled` and `cloudnative-pg.enabled`): *CNPG - Backup & WAL archiving*,
   *CNPG - Cluster HA*, *CNPG - Operator & Barman Cloud Plugin*, under `dashboards/cnpg/`. Each has an *Active CNPG alerts*
   panel (`ALERTS{alertname=~"CNPG.*"}`): Alertmanager stays disabled, alerts are visible but nobody is notified.
-- **Not in this release**: the CNPG alerting rules. They will go in `prometheus.serverFiles."alerting_rules.yml"` (placeholder
-  comment in `values.yaml`); until then the *Active CNPG alerts* panels stay empty.
+- **Alerting rules**, commented out in `values.yaml` (not loaded by default): 25 CNPG rules under
+  `prometheus.serverFiles."alerting_rules.yml"`, groups `cnpg-analytics-db`,
+  `cnpg-observation-db` and `cnpg-plugin` (backup age and failures, WAL archiving, recovery window, instances, primary,
+  replication lag, synchronous replication, data and WAL volumes, plugin certificate expiry). Generated from the same source
+  as the PrometheusRule of the IDO chart (`task cnpg:alerts:eoc` in ido-helm-chart): never edit them here, regenerate.
+  They match the IDO clusters in any namespace through their `<cluster>-metrics` Service. Both certificate sources are
+  covered, cert-manager (mode A) and x509-certificate-exporter (mode B); the absent source never fires. Alertmanager stays
+  disabled: alerts show in Prometheus and in the *Active CNPG alerts* panels. Uncomment the block (or copy it into the
+  environment values file) only where the IDO CloudNativePG clusters run: without them (or when their `<cluster>-metrics`
+  Services are not scraped), `CNPGNoPrimary` fires for both clusters (`absent(up{...})`). Runbook links are paths in the
+  ido-helm-chart repository (`/documentation/runbooks/...#anchor`).
 - `crds-installer`: an entry can pass `set_values` to `helm template` (cert-manager renders its CRDs only with
   `crds.enabled=true`).
 - CI: the lint job adds the `jetstack` and `enix` Helm repositories.
@@ -153,7 +162,9 @@ and ConfigMap, the `kibana` Deployment, the `elasticsearch-master` StatefulSet, 
 and the two IDDM dashboard ConfigMaps. No selector changes, no volume changes. When enabled, the CloudNativePG,
 Loki, Alloy, Velero and Flink operator workloads change their images (and the objects listed in *Dependency updates*). The `crds-installer` ConfigMaps (hooks) gain
 the plugin and cert-manager entries, disabled unless those components are enabled. With `cloudnative-pg.enabled`, three
-dashboard ConfigMaps are added.
+dashboard ConfigMaps are added. Once the CNPG rules block is uncommented, the `prometheus-server` ConfigMap gains them
+in `alerting_rules.yml` (empty otherwise). The config reloader is disabled and the pod has no checksum annotation:
+Prometheus loads the rules after a restart of `prometheus-server` or a `POST /-/reload` (lifecycle API enabled).
 
 ## [common-services 2.0.3] — 2026-07-24
 

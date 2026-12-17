@@ -18,6 +18,9 @@ See the repository root [`CHANGELOG.md`](../../CHANGELOG.md) for the full common
   See [Barman Cloud Plugin (CNPG backup)](#barman-cloud-plugin-cnpg-backup)
 - Grafana dashboards for CloudNativePG (folder `Database`, when `cloudnative-pg.enabled`): Backup & WAL archiving, Cluster HA,
   Operator & Barman Cloud Plugin
+- CloudNativePG alerting rules for Prometheus (`alerting_rules.yml`, generated from the IDO chart), commented out in
+  `values.yaml`: uncomment them where the IDO clusters run. Shown in the *Active CNPG alerts* panel of these dashboards;
+  Alertmanager stays disabled
 - CloudNativePG chart `0.30.0` / operator `1.31.0`: one-time rolling restart of every PostgreSQL cluster when the operator
   is upgraded (see the root `CHANGELOG.md`)
 - Loki chart `22.3.0` / app `3.7.11`: the gateway no longer routes Loki's operational endpoints (`/flush`, `/ring`,
@@ -220,6 +223,7 @@ Check: `kubectl -n <namespace> get certificate,secret | grep barman-cloud`.
    `x509-certificate-exporter`, which reads the two Secrets above (by name, whoever created them) and exposes
    `x509_cert_not_after`. The upstream chart grants read access to Secrets in all namespaces; set
    `x509-certificate-exporter.secretsExporter.includeNamespaces` to the release namespace to limit what it scans.
+   The `CNPGPluginCertExpiringSoon` rule reads it: warning 30 days before expiry, critical 7 days before.
 
 ### Metrics and dashboards
 
@@ -241,8 +245,16 @@ Dashboards, Grafana folder `Database`, rendered when `grafana.enabled` and `clou
 | CNPG - Operator & Barman Cloud Plugin | `dashboards/cnpg/cnpg-operator-plugin.json` | health and restarts, reconciliation, webhooks, plugin certificate expiry, images, PostgreSQL versions |
 
 Each dashboard has an **Active CNPG alerts** panel (`ALERTS{alertname=~"CNPG.*"}`). Alertmanager stays disabled: alerts
-show in Prometheus and in this panel, nobody is notified. The CNPG alerting rules are not part of this release; they will go
-in `prometheus.serverFiles."alerting_rules.yml"`.
+show in Prometheus and in this panel, nobody is notified.
+
+The rules (25, groups `cnpg-analytics-db`, `cnpg-observation-db`, `cnpg-plugin`) are in
+`prometheus.serverFiles."alerting_rules.yml"` of `values.yaml`, commented out: until the block is uncommented (or copied into
+the environment values file), the panels stay empty. They are generated from the single source of the IDO chart,
+which also renders them as a PrometheusRule: in ido-helm-chart, `cd dev && task cnpg:alerts:eoc` writes the values block,
+`task cnpg:alerts:test` runs promtool. Do not edit them here; regenerate and replace the block. The certificate rule has
+both variants, cert-manager (mode A) and x509-certificate-exporter (mode B). Enable the rules only where the IDO clusters
+run: without them, `CNPGNoPrimary` fires for both of them. Runbook links are paths in the ido-helm-chart repository
+(`/documentation/runbooks/...#anchor`).
 
 kube-state-metrics is disabled in this chart, so the dashboards do not use `kube_*` metrics. When the IDO
 `<cluster>-metrics` Service selects the primary only, replication is shown from the primary (`pg_stat_replication`) and the
