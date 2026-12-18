@@ -184,6 +184,26 @@ Deployed Resources in namespace {{ .Release.Namespace }}:
     Region: {{ (.Values.velero.backupStorage).region | default "us-east-1" }}
   {{- end }}
 {{- end }}
+{{- if (index .Values "plugin-barman-cloud" "enabled") }}
+{{- $pbc := index .Values "plugin-barman-cloud" }}
+{{- $pbcCert := $pbc.certificate | default dict }}
+- Barman Cloud Plugin (CNPG backup)
+  {{- $pbcImage := $pbc.image | default dict }}
+  {{- $pbcSidecar := $pbc.sidecarImage | default dict }}
+  Image: {{ $pbcImage.registry | default "ghcr.io" }}/{{ $pbcImage.repository | default "cloudnative-pg/plugin-barman-cloud" }}:{{ $pbcImage.tag | default "chart appVersion" }}
+  Sidecar: {{ $pbcSidecar.registry | default "ghcr.io" }}/{{ $pbcSidecar.repository | default "cloudnative-pg/plugin-barman-cloud-sidecar" }}:{{ $pbcSidecar.tag | default "chart appVersion" }}
+  {{- if or $pbcCert.createIssuer $pbcCert.createClientCertificate $pbcCert.createServerCertificate }}
+  Certificates: mode A, issued by cert-manager (Certificates barman-cloud-server and barman-cloud-client)
+  {{- else if (.Values.barmanCloudTls).create }}
+  Certificates: mode B, Secrets barman-cloud-server-tls and barman-cloud-client-tls rendered from barmanCloudTls
+  {{- else }}
+  Certificates: mode B, the Secrets barman-cloud-server-tls and barman-cloud-client-tls must exist in {{ $pbc.namespaceOverride | default .Release.Namespace }}
+  (created outside the chart); without them the plugin Pod stays in ContainerCreating.
+  {{- end }}
+  {{- if and (not (or $pbcCert.createIssuer $pbcCert.createClientCertificate $pbcCert.createServerCertificate)) (not (.Values.x509Exporter).enabled) }}
+  Certificate expiry is not monitored: set x509Exporter.enabled=true, or plan the rotation before the certificates expire.
+  {{- end }}
+{{- end }}
 {{- if (.Values.zoonavigator).enabled }}
 - Zoo Navigator
   Service Type: {{ (.Values.zoonavigator.service).type | default "ClusterIP" }}

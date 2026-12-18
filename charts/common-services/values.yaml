@@ -207,6 +207,359 @@ prometheus:
     enabled: false
   alertmanager:
     enabled: false
+  # CloudNativePG alerting rules (IDO-1252). Generated from the same source as the PrometheusRule of
+  # the IDO chart: in ido-helm-chart, `cd dev && task cnpg:alerts:eoc` writes this block (source
+  # ido-helm/monitoring/cnpg-alert-rules.yaml, EOC values dev/monitoring/cnpg-alerts/eoc-values.yaml).
+  # Do not edit the rules here: change the source and regenerate, then replace the block below.
+  # Rules cover analytics-db and observation-db in any namespace (matched on their
+  # <cluster>-metrics Service) and the Barman Cloud Plugin certificates (cert-manager in mode A,
+  # x509-certificate-exporter in mode B: the absent source never fires).
+  # Alertmanager stays disabled: firing alerts show in Prometheus and in the "Active CNPG alerts"
+  # panel of the CNPG Grafana dashboards, nobody is notified.
+  # runbook_url holds the path of the runbook in the ido-helm-chart repository, not a URL
+  # (rendered with cnpgAlerts.runbookUrl: "/documentation/runbooks/{file}#{anchor}").
+  # Generated from ido-helm-chart 3.4.0-ha (IDO-1252, commit 3fb6654: CNPGNoPrimary per namespace,
+  # CNPGSyncReplicationDegraded for 30s).
+  # Commented out, so not loaded by default (opt-in): uncomment the whole block (or copy it into
+  # the environment values file) where the IDO CloudNativePG clusters run. Every rule stays silent
+  # where they do not run: CNPGNoPrimary uses no absent() here, it fires when the <cluster>-metrics
+  # target of a namespace is down, or was seen during the last 24h and is gone now (resolves by
+  # itself 24h later, also after a planned uninstall of IDO from that namespace).
+  # serverFiles:
+  #   alerting_rules.yml:
+  #     groups:
+  #       - name: cnpg-analytics-db
+  #         rules:
+  #           - alert: CNPGBackupTooOld
+  #             annotations:
+  #               description: The last successful base backup of analytics-db in {{ $labels.namespace }} is {{ $value | humanizeDuration }} old (no backup at all when the age is decades). Restores and the recovery window depend on it.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t2-base-backup-failed-or-too-old
+  #               summary: 'CNPG analytics-db: no recent base backup'
+  #             expr: |-
+  #               time() - max by (namespace) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{service="analytics-db-metrics"})
+  #                 > 93600
+  #             for: 15m
+  #             labels:
+  #               cluster: analytics-db
+  #               severity: critical
+  #           - alert: CNPGBackupFailed
+  #             annotations:
+  #               description: The most recent base backup of analytics-db in {{ $labels.namespace }} failed after the last successful one.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t2-base-backup-failed-or-too-old
+  #               summary: 'CNPG analytics-db: last base backup failed'
+  #             expr: |-
+  #               max by (namespace) (barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{service="analytics-db-metrics"})
+  #                 > max by (namespace) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{service="analytics-db-metrics"})
+  #             for: 5m
+  #             labels:
+  #               backup_method: objectStore
+  #               cluster: analytics-db
+  #               severity: warning
+  #           - alert: CNPGRecoveryWindowTooShort
+  #             annotations:
+  #               description: The oldest recovery point of analytics-db in {{ $labels.namespace }} is only {{ $value | humanizeDuration }} old, below 0.8 x the retention policy, while it was longer during the last 7d.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t2-base-backup-failed-or-too-old
+  #               summary: 'CNPG analytics-db: recovery window shorter than the retention'
+  #             expr: |-
+  #               (time() - max by (namespace) (barman_cloud_cloudnative_pg_io_first_recoverability_point{service="analytics-db-metrics"} > 0))
+  #                 < 2073600
+  #               and
+  #               (time() - min by (namespace) (min_over_time((barman_cloud_cloudnative_pg_io_first_recoverability_point{service="analytics-db-metrics"} > 0)[7d:10m])))
+  #                 >= 2073600
+  #             for: 1h
+  #             labels:
+  #               cluster: analytics-db
+  #               severity: warning
+  #           - alert: CNPGWALArchivingFailing
+  #             annotations:
+  #               description: 'The primary of analytics-db in {{ $labels.namespace }} cannot archive its WAL: the RPO grows and the WAL volume fills up.'
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t1-wal-archiving-fails
+  #               summary: 'CNPG analytics-db: WAL archiving is failing'
+  #             expr: |-
+  #               max by (namespace) (cnpg_pg_stat_archiver_last_failed_time{service="analytics-db-metrics"})
+  #                 > max by (namespace) (cnpg_pg_stat_archiver_last_archived_time{service="analytics-db-metrics"})
+  #             for: 15m
+  #             labels:
+  #               cluster: analytics-db
+  #               severity: critical
+  #           - alert: CNPGWALArchivingStalled
+  #             annotations:
+  #               description: analytics-db in {{ $labels.namespace }} has WAL segments waiting for the archive and archived nothing for {{ $value | humanizeDuration }}.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t1-wal-archiving-fails
+  #               summary: 'CNPG analytics-db: WAL archiving stalled'
+  #             expr: |-
+  #               max by (namespace) (cnpg_pg_stat_archiver_seconds_since_last_archival{service="analytics-db-metrics"})
+  #                 > 900
+  #               and
+  #               max by (namespace) (cnpg_collector_pg_wal_archive_status{service="analytics-db-metrics",value="ready"}) > 0
+  #             for: 10m
+  #             labels:
+  #               cluster: analytics-db
+  #               severity: warning
+  #           - alert: CNPGNoPrimary
+  #             annotations:
+  #               description: 'No primary instance of analytics-db answers on its metrics endpoint: writes are down until a failover completes.'
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t4-no-primary-failover-does-not-happen
+  #               summary: 'CNPG analytics-db: no primary reachable'
+  #             expr: |-
+  #               max by (namespace) (up{service="analytics-db-metrics"}) == 0
+  #               or
+  #               max by (namespace) (cnpg_collector_up{service="analytics-db-metrics"}) == 0
+  #               or
+  #               (
+  #                 max by (namespace) (max_over_time(up{service="analytics-db-metrics"}[24h]))
+  #                   unless
+  #                 max by (namespace) (up{service="analytics-db-metrics"})
+  #               )
+  #             for: 2m
+  #             labels:
+  #               cluster: analytics-db
+  #               severity: critical
+  #           - alert: CNPGInstancesNotReady
+  #             annotations:
+  #               description: 'The standby behind replication slot {{ $labels.slot_name }} of analytics-db in {{ $labels.namespace }} is not connected to the primary: one replica less for failover and synchronous commits.'
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t6-replica-lagging-or-diverged
+  #               summary: 'CNPG analytics-db: a standby is not streaming'
+  #             expr: max by (namespace, slot_name) (cnpg_pg_replication_slots_active{service="analytics-db-metrics",slot_type="physical",slot_name=~"_cnpg_.+"}) == 0
+  #             for: 2m
+  #             labels:
+  #               cluster: analytics-db
+  #               severity: warning
+  #           - alert: CNPGSyncReplicationDegraded
+  #             annotations:
+  #               description: 'analytics-db in {{ $labels.namespace }} has fewer synchronous standbys than configured. Writes block with dataDurability required, and also with preferred when the standbys are unreachable but still ready (network partition): commits wait, without failover, until the partition ends.'
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t3-synchronous-replication-degraded
+  #               summary: 'CNPG analytics-db: fewer synchronous standbys than expected, writes may block'
+  #             expr: |-
+  #               max by (namespace) (cnpg_collector_sync_replicas{service="analytics-db-metrics",value="observed"})
+  #                 < max by (namespace) (cnpg_collector_sync_replicas{service="analytics-db-metrics",value="expected"})
+  #             for: 30s
+  #             labels:
+  #               cluster: analytics-db
+  #               severity: warning
+  #           - alert: CNPGReplicationLagHigh
+  #             annotations:
+  #               description: Standby {{ $labels.application_name }} of analytics-db in {{ $labels.namespace }} replays {{ $value | humanizeDuration }} behind the primary.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t6-replica-lagging-or-diverged
+  #               summary: 'CNPG analytics-db: standby {{ $labels.application_name }} lagging'
+  #             expr: |-
+  #               max by (namespace, application_name) (cnpg_pg_stat_replication_replay_lag_seconds{service="analytics-db-metrics"})
+  #                 > 60
+  #             for: 5m
+  #             labels:
+  #               cluster: analytics-db
+  #               severity: warning
+  #           - alert: CNPGWALVolumeAlmostFull
+  #             annotations:
+  #               description: WAL volume {{ $labels.persistentvolumeclaim }} in {{ $labels.namespace }} is {{ $value | humanizePercentage }} full. A full WAL volume stops the instance.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t5-wal-volume-almost-full
+  #               summary: 'CNPG analytics-db: WAL volume {{ $labels.persistentvolumeclaim }} almost full'
+  #             expr: |-
+  #               max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{persistentvolumeclaim=~"analytics-db-[0-9]+-wal"})
+  #                 / max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{persistentvolumeclaim=~"analytics-db-[0-9]+-wal"})
+  #                 > 0.8
+  #             for: 5m
+  #             labels:
+  #               cluster: analytics-db
+  #               severity: critical
+  #           - alert: CNPGDataVolumeAlmostFull
+  #             annotations:
+  #               description: Data volume {{ $labels.persistentvolumeclaim }} in {{ $labels.namespace }} is {{ $value | humanizePercentage }} full.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t5-wal-volume-almost-full
+  #               summary: 'CNPG analytics-db: data volume {{ $labels.persistentvolumeclaim }} almost full'
+  #             expr: |-
+  #               max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{persistentvolumeclaim=~"analytics-db-[0-9]+"})
+  #                 / max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{persistentvolumeclaim=~"analytics-db-[0-9]+"})
+  #                 > 0.85
+  #             for: 10m
+  #             labels:
+  #               cluster: analytics-db
+  #               severity: warning
+  #       - name: cnpg-observation-db
+  #         rules:
+  #           - alert: CNPGBackupTooOld
+  #             annotations:
+  #               description: The last successful base backup of observation-db in {{ $labels.namespace }} is {{ $value | humanizeDuration }} old (no backup at all when the age is decades). Restores and the recovery window depend on it.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t2-base-backup-failed-or-too-old
+  #               summary: 'CNPG observation-db: no recent base backup'
+  #             expr: |-
+  #               time() - max by (namespace) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{service="observation-db-metrics"})
+  #                 > 93600
+  #             for: 15m
+  #             labels:
+  #               cluster: observation-db
+  #               severity: critical
+  #           - alert: CNPGBackupFailed
+  #             annotations:
+  #               description: The most recent base backup of observation-db in {{ $labels.namespace }} failed after the last successful one.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t2-base-backup-failed-or-too-old
+  #               summary: 'CNPG observation-db: last base backup failed'
+  #             expr: |-
+  #               max by (namespace) (barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{service="observation-db-metrics"})
+  #                 > max by (namespace) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{service="observation-db-metrics"})
+  #             for: 5m
+  #             labels:
+  #               backup_method: objectStore
+  #               cluster: observation-db
+  #               severity: warning
+  #           - alert: CNPGRecoveryWindowTooShort
+  #             annotations:
+  #               description: The oldest recovery point of observation-db in {{ $labels.namespace }} is only {{ $value | humanizeDuration }} old, below 0.8 x the retention policy, while it was longer during the last 7d.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t2-base-backup-failed-or-too-old
+  #               summary: 'CNPG observation-db: recovery window shorter than the retention'
+  #             expr: |-
+  #               (time() - max by (namespace) (barman_cloud_cloudnative_pg_io_first_recoverability_point{service="observation-db-metrics"} > 0))
+  #                 < 2073600
+  #               and
+  #               (time() - min by (namespace) (min_over_time((barman_cloud_cloudnative_pg_io_first_recoverability_point{service="observation-db-metrics"} > 0)[7d:10m])))
+  #                 >= 2073600
+  #             for: 1h
+  #             labels:
+  #               cluster: observation-db
+  #               severity: warning
+  #           - alert: CNPGWALArchivingFailing
+  #             annotations:
+  #               description: 'The primary of observation-db in {{ $labels.namespace }} cannot archive its WAL: the RPO grows and the WAL volume fills up.'
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t1-wal-archiving-fails
+  #               summary: 'CNPG observation-db: WAL archiving is failing'
+  #             expr: |-
+  #               max by (namespace) (cnpg_pg_stat_archiver_last_failed_time{service="observation-db-metrics"})
+  #                 > max by (namespace) (cnpg_pg_stat_archiver_last_archived_time{service="observation-db-metrics"})
+  #             for: 15m
+  #             labels:
+  #               cluster: observation-db
+  #               severity: critical
+  #           - alert: CNPGWALArchivingStalled
+  #             annotations:
+  #               description: observation-db in {{ $labels.namespace }} has WAL segments waiting for the archive and archived nothing for {{ $value | humanizeDuration }}.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t1-wal-archiving-fails
+  #               summary: 'CNPG observation-db: WAL archiving stalled'
+  #             expr: |-
+  #               max by (namespace) (cnpg_pg_stat_archiver_seconds_since_last_archival{service="observation-db-metrics"})
+  #                 > 900
+  #               and
+  #               max by (namespace) (cnpg_collector_pg_wal_archive_status{service="observation-db-metrics",value="ready"}) > 0
+  #             for: 10m
+  #             labels:
+  #               cluster: observation-db
+  #               severity: warning
+  #           - alert: CNPGNoPrimary
+  #             annotations:
+  #               description: 'No primary instance of observation-db answers on its metrics endpoint: writes are down until a failover completes.'
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t4-no-primary-failover-does-not-happen
+  #               summary: 'CNPG observation-db: no primary reachable'
+  #             expr: |-
+  #               max by (namespace) (up{service="observation-db-metrics"}) == 0
+  #               or
+  #               max by (namespace) (cnpg_collector_up{service="observation-db-metrics"}) == 0
+  #               or
+  #               (
+  #                 max by (namespace) (max_over_time(up{service="observation-db-metrics"}[24h]))
+  #                   unless
+  #                 max by (namespace) (up{service="observation-db-metrics"})
+  #               )
+  #             for: 2m
+  #             labels:
+  #               cluster: observation-db
+  #               severity: critical
+  #           - alert: CNPGInstancesNotReady
+  #             annotations:
+  #               description: 'The standby behind replication slot {{ $labels.slot_name }} of observation-db in {{ $labels.namespace }} is not connected to the primary: one replica less for failover and synchronous commits.'
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t6-replica-lagging-or-diverged
+  #               summary: 'CNPG observation-db: a standby is not streaming'
+  #             expr: max by (namespace, slot_name) (cnpg_pg_replication_slots_active{service="observation-db-metrics",slot_type="physical",slot_name=~"_cnpg_.+"}) == 0
+  #             for: 2m
+  #             labels:
+  #               cluster: observation-db
+  #               severity: warning
+  #           - alert: CNPGSyncReplicationDegraded
+  #             annotations:
+  #               description: 'observation-db in {{ $labels.namespace }} has fewer synchronous standbys than configured. Writes block with dataDurability required, and also with preferred when the standbys are unreachable but still ready (network partition): commits wait, without failover, until the partition ends.'
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t3-synchronous-replication-degraded
+  #               summary: 'CNPG observation-db: fewer synchronous standbys than expected, writes may block'
+  #             expr: |-
+  #               max by (namespace) (cnpg_collector_sync_replicas{service="observation-db-metrics",value="observed"})
+  #                 < max by (namespace) (cnpg_collector_sync_replicas{service="observation-db-metrics",value="expected"})
+  #             for: 30s
+  #             labels:
+  #               cluster: observation-db
+  #               severity: warning
+  #           - alert: CNPGReplicationLagHigh
+  #             annotations:
+  #               description: Standby {{ $labels.application_name }} of observation-db in {{ $labels.namespace }} replays {{ $value | humanizeDuration }} behind the primary.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t6-replica-lagging-or-diverged
+  #               summary: 'CNPG observation-db: standby {{ $labels.application_name }} lagging'
+  #             expr: |-
+  #               max by (namespace, application_name) (cnpg_pg_stat_replication_replay_lag_seconds{service="observation-db-metrics"})
+  #                 > 60
+  #             for: 5m
+  #             labels:
+  #               cluster: observation-db
+  #               severity: warning
+  #           - alert: CNPGWALVolumeAlmostFull
+  #             annotations:
+  #               description: WAL volume {{ $labels.persistentvolumeclaim }} in {{ $labels.namespace }} is {{ $value | humanizePercentage }} full. A full WAL volume stops the instance.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t5-wal-volume-almost-full
+  #               summary: 'CNPG observation-db: WAL volume {{ $labels.persistentvolumeclaim }} almost full'
+  #             expr: |-
+  #               max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{persistentvolumeclaim=~"observation-db-[0-9]+-wal"})
+  #                 / max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{persistentvolumeclaim=~"observation-db-[0-9]+-wal"})
+  #                 > 0.8
+  #             for: 5m
+  #             labels:
+  #               cluster: observation-db
+  #               severity: critical
+  #           - alert: CNPGDataVolumeAlmostFull
+  #             annotations:
+  #               description: Data volume {{ $labels.persistentvolumeclaim }} in {{ $labels.namespace }} is {{ $value | humanizePercentage }} full.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t5-wal-volume-almost-full
+  #               summary: 'CNPG observation-db: data volume {{ $labels.persistentvolumeclaim }} almost full'
+  #             expr: |-
+  #               max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{persistentvolumeclaim=~"observation-db-[0-9]+"})
+  #                 / max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{persistentvolumeclaim=~"observation-db-[0-9]+"})
+  #                 > 0.85
+  #             for: 10m
+  #             labels:
+  #               cluster: observation-db
+  #               severity: warning
+  #       - name: cnpg-plugin
+  #         rules:
+  #           - alert: CNPGPluginCertExpiringSoon
+  #             annotations:
+  #               description: cert-manager Certificate {{ $labels.name }} in {{ $labels.namespace }} expires in {{ $value | humanizeDuration }} and was not renewed. When it expires, backups and WAL archiving through the plugin stop.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t7-plugin-unavailable-grpc-or-tls-errors-modes-a-b
+  #               summary: Barman Cloud plugin certificate {{ $labels.name }} expires soon
+  #             expr: |-
+  #               min by (namespace, name) (certmanager_certificate_expiration_timestamp_seconds{name=~"barman-cloud-(client|server)"}) - time()
+  #                 < 1209600
+  #             for: 1h
+  #             labels:
+  #               certificate_source: cert-manager
+  #               severity: warning
+  #           - alert: CNPGPluginCertExpiringSoon
+  #             annotations:
+  #               description: 'Certificate of Secret {{ $labels.secret_name }} in {{ $labels.secret_namespace }} expires in {{ $value | humanizeDuration }}: renew it (manual certificates, mode B).'
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t7-plugin-unavailable-grpc-or-tls-errors-modes-a-b
+  #               summary: Barman Cloud plugin certificate {{ $labels.secret_name }} expires soon
+  #             expr: |-
+  #               min by (secret_namespace, secret_name) (x509_cert_not_after{secret_name=~"barman-cloud-(client|server)-tls"}) - time()
+  #                 < 2592000
+  #             for: 1h
+  #             labels:
+  #               certificate_source: x509-exporter
+  #               severity: warning
+  #           - alert: CNPGPluginCertExpiringSoon
+  #             annotations:
+  #               description: Certificate of Secret {{ $labels.secret_name }} in {{ $labels.secret_namespace }} expires in {{ $value | humanizeDuration }}. When it expires, backups and WAL archiving through the plugin stop.
+  #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t7-plugin-unavailable-grpc-or-tls-errors-modes-a-b
+  #               summary: Barman Cloud plugin certificate {{ $labels.secret_name }} about to expire
+  #             expr: |-
+  #               min by (secret_namespace, secret_name) (x509_cert_not_after{secret_name=~"barman-cloud-(client|server)-tls"}) - time()
+  #                 < 604800
+  #             for: 1h
+  #             labels:
+  #               certificate_source: x509-exporter
+  #               severity: critical
   # pushgateway:
   prometheus-pushgateway:
     fullnameOverride: prometheus-pushgateway
@@ -249,6 +602,16 @@ grafana:
   enabled: true
   fullnameOverride: grafana
   nodeSelector: {}
+  # Grafana keeps its data on one ReadWriteOnce volume. A rolling update starts the new
+  # pod before the old one stops; when the two land on different nodes the volume cannot
+  # attach and the rollout hangs. Recreate stops the old pod first.
+  deploymentStrategy:
+    type: Recreate
+  # The grafana chart 11.6.1 defaults to Grafana 12.4.3. Keep the application version this
+  # chart shipped before (the grafana 8.10.0 chart default) so the chart upgrade alone does
+  # not change Grafana itself. Environments that set grafana.image.tag keep their own value.
+  image:
+    tag: "11.5.1"
   # Sidecar configuration for dashboard provisioning
   sidecar:
     dashboards:
@@ -376,7 +739,7 @@ grafana:
 
 elasticsearch:
   enabled: true
-  imageTag: "7.17.25"
+  imageTag: "7.17.29"
   replicas: 1
   nodeSelector: {}
   service:
@@ -400,7 +763,7 @@ elasticsearch:
 
 kibana:
   enabled: true
-  imageTag: "7.17.25"
+  imageTag: "7.17.29"
   fullnameOverride: kibana
   nodeSelector: {}
   service:
@@ -1206,6 +1569,10 @@ curator:
     - name: "periodiccache.log"
     - name: "admin_rest_api_access.log"
     - name: "sync_engine.log"
+    # Sync-agent connector logs. Highest-volume index the fid-exporter ships
+    # (one document per connector event, across every sync agent); without a
+    # retention action these indices accumulate indefinitely.
+    - name: "connector.log"
     - name: "alerts.log"
     - name: "approvals_audit.log"
     - name: "scim.log"
@@ -1439,6 +1806,133 @@ cloudnative-pg:
       create: false
       labels:
         grafana_dashboard: "1"
+  # The operator is scraped through the cnpg-operator-metrics Service (templates/cnpg/service.yaml).
+  # Do not add prometheus.io/* pod annotations here: Prometheus would scrape it twice.
+
+# -----------------------------------------------------------------
+# -- Barman Cloud Plugin for CloudNativePG (CNPG-I) — native backup and WAL archiving
+# -----------------------------------------------------------------
+# Plugin 0.16.0 (chart 0.9.0). Requires the CNPG operator >= 1.30 (1.31.0 here) and Kubernetes >= 1.29.
+# Deployed in the release namespace, which must be the namespace of the CNPG operator.
+# The ObjectStore CRD (barmancloud.cnpg.io) is installed by the crds-installer Job.
+#
+# The plugin and the operator talk over mTLS with two Secrets, barman-cloud-server-tls and
+# barman-cloud-client-tls. Two ways to provide them (see README "Barman Cloud Plugin"):
+#   Mode A (default): cert-manager issues them. cert-manager must already run in the cluster
+#                     (cert-manager.enabled: true, in a first upgrade) before the plugin is enabled.
+#   Mode B:           no cert-manager. Set the three certificate.create* flags to false and either
+#                     set barmanCloudTls.create: true with the PEM values, or create the Secrets
+#                     outside the chart (External Secrets, Vault...). Never generated by Helm.
+plugin-barman-cloud:
+  enabled: false
+  # Deployment and ServiceAccount are named barman-cloud. The Service is always named barman-cloud.
+  fullnameOverride: barman-cloud
+  # Images: by default the upstream ones, ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0 and
+  # ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0 (tag = chart appVersion).
+  # Radiant builds exist on Docker Hub, standard and FIPS:
+  #   radiantone/cgr-plugin-barman-cloud:0.16          radiantone/cgr-plugin-barman-cloud-fips:0.16
+  #   radiantone/cgr-plugin-barman-cloud-sidecar:0.16  radiantone/cgr-plugin-barman-cloud-sidecar-fips:0.16
+  # To use them, uncomment and adapt:
+  # image:
+  #   registry: docker.io
+  #   repository: radiantone/cgr-plugin-barman-cloud   # FIPS: radiantone/cgr-plugin-barman-cloud-fips
+  #   tag: "0.16"
+  # The sidecar is injected by the plugin into each PostgreSQL pod that uses it. The pod pulls it
+  # with the imagePullSecrets of the CNPG Cluster.
+  # sidecarImage:
+  #   registry: docker.io
+  #   repository: radiantone/cgr-plugin-barman-cloud-sidecar   # FIPS: radiantone/cgr-plugin-barman-cloud-sidecar-fips
+  #   tag: "0.16"
+  # CRDs are installed by a dedicated job
+  crds:
+    create: false
+  # Expose the controller-runtime metrics over plain HTTP on :8080. They are disabled by default
+  # in the plugin. Scraped through the barman-cloud-metrics Service (templates/barman-cloud).
+  additionalArgs:
+    - --metrics-bind-address=:8080
+    - --metrics-secure=false
+  certificate:
+    # Mode A: true (cert-manager Issuer + 2 Certificates, 90 days, renewed 15 days before expiry).
+    # Mode B: set all three to false.
+    createIssuer: true
+    createClientCertificate: true
+    createServerCertificate: true
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# -- Mode B only: the two TLS Secrets of the Barman Cloud Plugin, rendered from the values below.
+# Use it when the certificates come from a values file managed as a secret (SOPS, ArgoCD Vault
+# plugin...). The chart never generates them, so Helm and ArgoCD render the same manifests.
+# Keep create: false if the Secrets are created outside the chart.
+# The README "Barman Cloud Plugin" section has the script that creates the certificates.
+barmanCloudTls:
+  create: false
+  # Server certificate: CN=barman-cloud, SAN DNS:barman-cloud, extended key usage serverAuth.
+  server:
+    tlsCrt: ""
+    tlsKey: ""
+    # Defaults to tlsCrt (self-signed certificate, like the cert-manager selfSigned Issuer).
+    caCrt: ""
+  # Client certificate: CN=barman-cloud-client, extended key usage clientAuth.
+  client:
+    tlsCrt: ""
+    tlsKey: ""
+    caCrt: ""
+
+# -----------------------------------------------------------------
+# -- cert-manager (optional) — issues the Barman Cloud Plugin certificates in backup mode A
+# -----------------------------------------------------------------
+# Enable it in its own upgrade, before plugin-barman-cloud: the plugin chart creates an Issuer and
+# two Certificates, which need the cert-manager CRDs and a running cert-manager webhook.
+# The CRDs are installed by the crds-installer Job. Pods are scraped through their
+# prometheus.io/* annotations (certmanager_certificate_expiration_timestamp_seconds).
+cert-manager:
+  enabled: false
+  # CRDs are installed by a dedicated job
+  crds:
+    enabled: false
+  nodeSelector: {}
+  webhook:
+    nodeSelector: {}
+  cainjector:
+    nodeSelector: {}
+  startupapicheck:
+    nodeSelector: {}
+
+# -----------------------------------------------------------------
+# -- x509 certificate exporter (optional) — certificate expiry metrics in backup mode B
+# -----------------------------------------------------------------
+# Without cert-manager there is no certificate expiry metric. This exporter reads the two TLS
+# Secrets of the Barman Cloud Plugin, whoever created them, and exposes x509_cert_not_after.
+# Note: the upstream chart grants read access to Secrets in all namespaces (ClusterRole). Set
+# secretsExporter.includeNamespaces to the release namespace to limit what it scans.
+x509Exporter:
+  # -- Deploys the x509-certificate-exporter subchart, configured below. The switch is not
+  # x509-certificate-exporter.enabled because the subchart values schema rejects that key.
+  enabled: false
+x509-certificate-exporter:
+  fullnameOverride: x509-certificate-exporter
+  secretsExporter:
+    includeSecrets:
+      - barman-cloud-server-tls
+      - barman-cloud-client-tls
+    includeNamespaces: []
+    nodeSelector: {}
+  # Only the TLS Secrets exporter is used
+  hostPathsExporter:
+    daemonSets: {}
+  # No Prometheus Operator in EOC: scraped through the annotations of its Service
+  prometheusServiceMonitor:
+    create: false
+  prometheusRules:
+    create: false
+  service:
+    annotations:
+      prometheus.io/scrape: "true"
+      prometheus.io/port: "9793"
+      prometheus.io/path: "/metrics"
 
 # -----------------------------------------------------------------
 # -- Identity Observability - Flink Operator for Apache Flink data processor
@@ -1454,6 +1948,31 @@ flink-kubernetes-operator:
       prometheus.io/scrape: "true"
       prometheus.io/port: "9999"
       prometheus.io/path: "/metrics"
+
+  # Operator metrics for Prometheus (scraped through the pod annotations above): the Prometheus
+  # reporter ships in the operator image, it only needs to be enabled and to listen on 9999.
+  # Series are named flink_k8soperator_*; Flink job metrics (flink_jobmanager_*, flink_taskmanager_*)
+  # are configured on each FlinkDeployment, not here.
+  # Setting defaultConfiguration.config.yaml replaces the chart's default overrides (its
+  # flink-conf.yaml value), so they are copied below. append: true keeps the chart's built-in
+  # conf/config.yaml (default JVM options of the Flink clusters). Nested YAML form: Flink's strict
+  # parser rejects a flat key that the built-in file already defines.
+  defaultConfiguration:
+    append: true
+    config.yaml: |+
+      kubernetes.operator:
+        metrics.reporter.prom:
+          factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+          port: 9999
+        # Chart defaults, kept
+        metrics.reporter.slf4j:
+          factory.class: org.apache.flink.metrics.slf4j.Slf4jReporterFactory
+          interval: 5 MINUTE
+        reconcile.interval: 15 s
+        observer.progress-check.interval: 5 s
+  # Declares containerPort 9999 (name: metrics) on the operator container
+  metrics:
+    port: 9999
 
   webhook:
     create: false
