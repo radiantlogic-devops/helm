@@ -251,9 +251,12 @@ The rules (25, groups `cnpg-analytics-db`, `cnpg-observation-db`, `cnpg-plugin`)
 `prometheus.serverFiles."alerting_rules.yml"` of `values.yaml`, commented out: until the block is uncommented (or copied into
 the environment values file), the panels stay empty. They are generated from the single source of the IDO chart,
 which also renders them as a PrometheusRule: in ido-helm-chart, `cd dev && task cnpg:alerts:eoc` writes the values block,
-`task cnpg:alerts:test` runs promtool. Do not edit them here; regenerate and replace the block. The certificate rule has
-both variants, cert-manager (mode A) and x509-certificate-exporter (mode B). Enable the rules only where the IDO clusters
-run: without them, `CNPGNoPrimary` fires for both of them. Runbook links are paths in the ido-helm-chart repository
+`task cnpg:alerts:test` runs promtool. Do not edit them here; regenerate and replace the block, keeping it commented out. The certificate rule has
+both variants, cert-manager (mode A) and x509-certificate-exporter (mode B). Every rule stays silent where the IDO
+clusters do not run. `CNPGNoPrimary` fires for a namespace whose `<cluster>-metrics` target is down, or was seen during the
+last 24 hours and is gone now (no pod labelled primary). It resolves by itself 24 hours after the target disappeared, even
+if nothing was fixed, and it fires for those 24 hours after a planned uninstall of IDO from a namespace. It does not see a
+cluster that never had a primary. Runbook links are paths in the ido-helm-chart repository
 (`/documentation/runbooks/...#anchor`).
 
 kube-state-metrics is disabled in this chart, so the dashboards do not use `kube_*` metrics. When the IDO

@@ -218,10 +218,13 @@ prometheus:
   # panel of the CNPG Grafana dashboards, nobody is notified.
   # runbook_url holds the path of the runbook in the ido-helm-chart repository, not a URL
   # (rendered with cnpgAlerts.runbookUrl: "/documentation/runbooks/{file}#{anchor}").
-  # Generated from ido-helm-chart 3.4.0-ha (feature/ido-1252-cnpg-ha-backup @ 3a25f18).
-  # Commented out, so not loaded by default: uncomment the whole block (or copy it into the
-  # environment values file) where the IDO CloudNativePG clusters run. Without them, CNPGNoPrimary
-  # fires for both clusters (absent(up{service="<cluster>-metrics"})).
+  # Generated from ido-helm-chart 3.4.0-ha (IDO-1252, commit 3fb6654: CNPGNoPrimary per namespace,
+  # CNPGSyncReplicationDegraded for 30s).
+  # Commented out, so not loaded by default (opt-in): uncomment the whole block (or copy it into
+  # the environment values file) where the IDO CloudNativePG clusters run. Every rule stays silent
+  # where they do not run: CNPGNoPrimary uses no absent() here, it fires when the <cluster>-metrics
+  # target of a namespace is down, or was seen during the last 24h and is gone now (resolves by
+  # itself 24h later, also after a planned uninstall of IDO from that namespace).
   # serverFiles:
   #   alerting_rules.yml:
   #     groups:
@@ -303,7 +306,11 @@ prometheus:
   #               or
   #               max by (namespace) (cnpg_collector_up{service="analytics-db-metrics"}) == 0
   #               or
-  #               absent(up{service="analytics-db-metrics"})
+  #               (
+  #                 max by (namespace) (max_over_time(up{service="analytics-db-metrics"}[24h]))
+  #                   unless
+  #                 max by (namespace) (up{service="analytics-db-metrics"})
+  #               )
   #             for: 2m
   #             labels:
   #               cluster: analytics-db
@@ -320,13 +327,13 @@ prometheus:
   #               severity: warning
   #           - alert: CNPGSyncReplicationDegraded
   #             annotations:
-  #               description: analytics-db in {{ $labels.namespace }} has fewer synchronous standbys than configured. With dataDurability required, writes block.
+  #               description: 'analytics-db in {{ $labels.namespace }} has fewer synchronous standbys than configured. Writes block with dataDurability required, and also with preferred when the standbys are unreachable but still ready (network partition): commits wait, without failover, until the partition ends.'
   #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t3-synchronous-replication-degraded
-  #               summary: 'CNPG analytics-db: fewer synchronous standbys than expected'
+  #               summary: 'CNPG analytics-db: fewer synchronous standbys than expected, writes may block'
   #             expr: |-
   #               max by (namespace) (cnpg_collector_sync_replicas{service="analytics-db-metrics",value="observed"})
   #                 < max by (namespace) (cnpg_collector_sync_replicas{service="analytics-db-metrics",value="expected"})
-  #             for: 1m
+  #             for: 30s
   #             labels:
   #               cluster: analytics-db
   #               severity: warning
@@ -446,7 +453,11 @@ prometheus:
   #               or
   #               max by (namespace) (cnpg_collector_up{service="observation-db-metrics"}) == 0
   #               or
-  #               absent(up{service="observation-db-metrics"})
+  #               (
+  #                 max by (namespace) (max_over_time(up{service="observation-db-metrics"}[24h]))
+  #                   unless
+  #                 max by (namespace) (up{service="observation-db-metrics"})
+  #               )
   #             for: 2m
   #             labels:
   #               cluster: observation-db
@@ -463,13 +474,13 @@ prometheus:
   #               severity: warning
   #           - alert: CNPGSyncReplicationDegraded
   #             annotations:
-  #               description: observation-db in {{ $labels.namespace }} has fewer synchronous standbys than configured. With dataDurability required, writes block.
+  #               description: 'observation-db in {{ $labels.namespace }} has fewer synchronous standbys than configured. Writes block with dataDurability required, and also with preferred when the standbys are unreachable but still ready (network partition): commits wait, without failover, until the partition ends.'
   #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t3-synchronous-replication-degraded
-  #               summary: 'CNPG observation-db: fewer synchronous standbys than expected'
+  #               summary: 'CNPG observation-db: fewer synchronous standbys than expected, writes may block'
   #             expr: |-
   #               max by (namespace) (cnpg_collector_sync_replicas{service="observation-db-metrics",value="observed"})
   #                 < max by (namespace) (cnpg_collector_sync_replicas{service="observation-db-metrics",value="expected"})
-  #             for: 1m
+  #             for: 30s
   #             labels:
   #               cluster: observation-db
   #               severity: warning

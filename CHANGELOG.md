@@ -144,9 +144,12 @@ the IDO CloudNativePG clusters. Details and procedures: chart README, section *B
   They match the IDO clusters in any namespace through their `<cluster>-metrics` Service. Both certificate sources are
   covered, cert-manager (mode A) and x509-certificate-exporter (mode B); the absent source never fires. Alertmanager stays
   disabled: alerts show in Prometheus and in the *Active CNPG alerts* panels. Uncomment the block (or copy it into the
-  environment values file) only where the IDO CloudNativePG clusters run: without them (or when their `<cluster>-metrics`
-  Services are not scraped), `CNPGNoPrimary` fires for both clusters (`absent(up{...})`). Runbook links are paths in the
-  ido-helm-chart repository (`/documentation/runbooks/...#anchor`).
+  environment values file) where the IDO CloudNativePG clusters run. Every rule stays silent where those clusters do not
+  run: `CNPGNoPrimary` uses no `absent()` and fires for a namespace whose
+  `<cluster>-metrics` target is down, or was seen during the last 24 hours and is gone now; it resolves by itself 24 hours
+  later (also after a planned uninstall of IDO from a namespace). `CNPGSyncReplicationDegraded` fires after 30 s (writes
+  may block, also with `preferred` during a network partition). Runbook links are paths in the ido-helm-chart repository
+  (`/documentation/runbooks/...#anchor`).
 - `crds-installer`: an entry can pass `set_values` to `helm template` (cert-manager renders its CRDs only with
   `crds.enabled=true`).
 - CI: the lint job adds the `jetstack` and `enix` Helm repositories.
