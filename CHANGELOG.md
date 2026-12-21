@@ -148,7 +148,9 @@ the IDO CloudNativePG clusters. Details and procedures: chart README, section *B
   run: `CNPGNoPrimary` uses no `absent()` and fires for a namespace whose
   `<cluster>-metrics` target is down, or was seen during the last 24 hours and is gone now; it resolves by itself 24 hours
   later (also after a planned uninstall of IDO from a namespace). `CNPGSyncReplicationDegraded` fires after 30 s (writes
-  may block, also with `preferred` during a network partition). Runbook links are paths in the ido-helm-chart repository
+  may block, also with `preferred` during a network partition). `CNPGPluginCertExpiringSoon` says what stops when the
+  plugin certificate expires: base backups, retention and the reconciliation of the backup objects; WAL archiving goes on
+  (it runs in the instance sidecar), so the backups age. Runbook links are paths in the ido-helm-chart repository
   (`/documentation/runbooks/...#anchor`).
 - **Loki log alerting rule** `CNPGPoolerServerLoginFailing` (critical), off by default: `lokiRules.cnpgPooler.enabled`
   renders the ConfigMap `loki-rules-cnpg-pooler` (label `loki_rule`, rules in `loki-rules/cnpg-pooler.yaml`), loaded

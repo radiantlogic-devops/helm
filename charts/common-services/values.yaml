@@ -219,7 +219,8 @@ prometheus:
   # runbook_url holds the path of the runbook in the ido-helm-chart repository, not a URL
   # (rendered with cnpgAlerts.runbookUrl: "/documentation/runbooks/{file}#{anchor}").
   # Generated from ido-helm-chart 3.4.0-ha (IDO-1252, commit 3fb6654: CNPGNoPrimary per namespace,
-  # CNPGSyncReplicationDegraded for 30s).
+  # CNPGSyncReplicationDegraded for 30s; commit 63c4fd0: CNPGPluginCertExpiringSoon no longer says
+  # WAL archiving stops).
   # Commented out, so not loaded by default (opt-in): uncomment the whole block (or copy it into
   # the environment values file) where the IDO CloudNativePG clusters run. Every rule stays silent
   # where they do not run: CNPGNoPrimary uses no absent() here, it fires when the <cluster>-metrics
@@ -526,7 +527,7 @@ prometheus:
   #         rules:
   #           - alert: CNPGPluginCertExpiringSoon
   #             annotations:
-  #               description: cert-manager Certificate {{ $labels.name }} in {{ $labels.namespace }} expires in {{ $value | humanizeDuration }} and was not renewed. When it expires, backups and WAL archiving through the plugin stop.
+  #               description: cert-manager Certificate {{ $labels.name }} in {{ $labels.namespace }} expires in {{ $value | humanizeDuration }} and was not renewed. When it expires, base backups, retention and the reconciliation of the backup objects stop; WAL archiving goes on, so the backups age.
   #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t7-plugin-unavailable-grpc-or-tls-errors-modes-a-b
   #               summary: Barman Cloud plugin certificate {{ $labels.name }} expires soon
   #             expr: |-
@@ -550,7 +551,7 @@ prometheus:
   #               severity: warning
   #           - alert: CNPGPluginCertExpiringSoon
   #             annotations:
-  #               description: Certificate of Secret {{ $labels.secret_name }} in {{ $labels.secret_namespace }} expires in {{ $value | humanizeDuration }}. When it expires, backups and WAL archiving through the plugin stop.
+  #               description: Certificate of Secret {{ $labels.secret_name }} in {{ $labels.secret_namespace }} expires in {{ $value | humanizeDuration }}. When it expires, base backups, retention and the reconciliation of the backup objects stop; WAL archiving goes on, so the backups age.
   #               runbook_url: /documentation/runbooks/cnpg-troubleshooting.md#t7-plugin-unavailable-grpc-or-tls-errors-modes-a-b
   #               summary: Barman Cloud plugin certificate {{ $labels.secret_name }} about to expire
   #             expr: |-
