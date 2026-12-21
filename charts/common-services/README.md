@@ -212,15 +212,18 @@ Check: `kubectl -n <namespace> get certificate,secret | grep barman-cloud`.
    ```
 
 4. **Rotation**, before expiry: create new certificates, replace both Secrets (values or external store), then restart the
-   plugin and the operator, which do not reload certificates:
+   operator, so that it opens new connections with the new client certificate:
 
    ```bash
-   kubectl -n <namespace> rollout restart deployment/barman-cloud
    kubectl -n <namespace> rollout restart deployment/cnpg
    ```
 
-   WAL archiving fails during the restart: segments stay in `.ready` and are archived when the plugin is back, as long as
-   the WAL volume holds them.
+   The plugin needs no restart: it reads its mounted certificate at each TLS handshake, once the kubelet has refreshed the
+   Secret volume (about a minute). Tested in the IDO lab with plugin 0.16 and CNPG 1.31: with no restart, and with only the
+   operator restarted, the backups kept completing; restarting the plugin as well was not tried. It is optional and
+   harmless (`kubectl -n <namespace> rollout restart deployment/barman-cloud`): WAL archiving runs in the sidecar of each
+   PostgreSQL instance, not in the plugin Deployment, so it goes on during the restart. Source: ido-helm-chart
+   `documentation/features/cnpg-backup-restore.md`, mode B, step 4 *Renewal*.
 
 5. **Expiry monitoring**: there is no cert-manager metric in mode B. `x509Exporter.enabled: true` deploys
    `x509-certificate-exporter`, which reads the two Secrets above (by name, whoever created them) and exposes
