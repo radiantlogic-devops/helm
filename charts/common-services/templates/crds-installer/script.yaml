@@ -109,12 +109,16 @@ data:
       local version=$3
       local crd_pattern=$4
       local chart_name=$5
+      local set_values=${6:-}
 
       echo "🚀 === Installing CRDs for $name ==="
       echo "   ℹ️  Repository: $repository"
       echo "   ℹ️  Version: $version"
       echo "   ℹ️  CRD Pattern: $crd_pattern"
       echo "   ℹ️  Chart Name: $chart_name"
+      if [ -n "$set_values" ]; then
+        echo "   ℹ️  Set Values: $set_values"
+      fi
       
       # Add repository
       echo "⬇️ Adding $name repository..."
@@ -126,7 +130,11 @@ data:
       
       # Render CRDs
       echo "⚙️ Rendering $name CRDs version $version..."
-      helm template "$name" "$name/$chart_name" --include-crds --version "$version" > "/tmp/${name}_rendered.yaml"
+      if [ -n "$set_values" ]; then
+        helm template "$name" "$name/$chart_name" --include-crds --version "$version" --set "$set_values" > "/tmp/${name}_rendered.yaml"
+      else
+        helm template "$name" "$name/$chart_name" --include-crds --version "$version" > "/tmp/${name}_rendered.yaml"
+      fi
       
       # Filter CRDs
       echo "🔍 Filtering $name CRDs..."
@@ -189,12 +197,13 @@ data:
       repository=$(yq eval -r "[.[] | select(.enabled == true)][$i].repository // \"\"" "$CONFIG_FILE")
       version=$(yq eval -r "[.[] | select(.enabled == true)][$i].version // \"\"" "$CONFIG_FILE")
       chart_name=$(yq eval -r "[.[] | select(.enabled == true)][$i].chart_name // \"\"" "$CONFIG_FILE")
+      set_values=$(yq eval -r "[.[] | select(.enabled == true)][$i].set_values // \"\"" "$CONFIG_FILE")
 
       if [ "$action" = "delete" ] || [ "$cleanup_flag" = "true" ]; then
         # Non-fail-closed: cleanup must not block the sync if leftovers are stubborn
         cleanup_crds "$name" "$crd_pattern" || true
       else
-        install_crds "$name" "$repository" "$version" "$crd_pattern" "$chart_name"
+        install_crds "$name" "$repository" "$version" "$crd_pattern" "$chart_name" "$set_values"
       fi
 
       i=$((i + 1))

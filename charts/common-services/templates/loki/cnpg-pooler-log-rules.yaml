@@ -1,0 +1,44 @@
+{{- /*
+  Loki alerting rules on the CloudNativePG Pooler logs (IDO-1252), opt-in: lokiRules.cnpgPooler.enabled.
+  The rules sidecar of the Loki backend (sidecar.rules, label loki_rule) copies this ConfigMap to
+  <sidecar.rules.folder>/<lokiRules.tenant>/ through the k8s-sidecar-target-directory annotation, and the
+  ruler reads it from local storage. The checks below fail the render when Loki is not set up for it.
+*/ -}}
+{{- $rules := .Values.lokiRules | default dict -}}
+{{- if (dig "cnpgPooler" "enabled" false $rules) }}
+  {{- $loki := .Values.loki | default dict -}}
+  {{- if not $loki.enabled }}
+    {{- fail "lokiRules.cnpgPooler.enabled requires loki.enabled=true." }}
+  {{- end }}
+  {{- if not (dig "ruler" "enabled" false $loki) }}
+    {{- fail "lokiRules.cnpgPooler.enabled requires loki.ruler.enabled=true and the ruler block of loki.loki.rulerConfig (see values.yaml, section Loki)." }}
+  {{- end }}
+  {{- $storage := dig "loki" "rulerConfig" "storage" dict $loki -}}
+  {{- $folder := dig "sidecar" "rules" "folder" "/rules" $loki -}}
+  {{- if or (ne (dig "type" "" $storage) "local") (ne (dig "local" "directory" "" $storage) $folder) }}
+    {{- fail (printf "lokiRules.cnpgPooler.enabled requires loki.loki.rulerConfig.storage.type=local and storage.local.directory=%s (loki.sidecar.rules.folder): the ruler must read the files of the rules sidecar." $folder) }}
+  {{- end }}
+  {{- if not (dig "sidecar" "rules" "enabled" true $loki) }}
+    {{- fail "lokiRules.cnpgPooler.enabled requires loki.sidecar.rules.enabled=true." }}
+  {{- end }}
+  {{- if ne (dig "sidecar" "rules" "folderAnnotation" "" $loki) "k8s-sidecar-target-directory" }}
+    {{- fail "lokiRules.cnpgPooler.enabled requires loki.sidecar.rules.folderAnnotation=k8s-sidecar-target-directory: the ruler expects one directory per tenant." }}
+  {{- end }}
+  {{- $tenant := $rules.tenant | default "fake" -}}
+  {{- if and (dig "loki" "auth_enabled" false $loki) (eq $tenant "fake") }}
+    {{- fail "loki.loki.auth_enabled is true: set lokiRules.tenant to the tenant (X-Scope-OrgID) whose logs hold the Pooler Pods." }}
+  {{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-rules-cnpg-pooler
+  labels:
+    {{ dig "sidecar" "rules" "label" "loki_rule" $loki }}: {{ dig "sidecar" "rules" "labelValue" "" $loki | default "true" | quote }}
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: monitoring
+  annotations:
+    k8s-sidecar-target-directory: {{ $tenant | quote }}
+data:
+  cnpg-pooler.yaml: |-
+{{ .Files.Get "loki-rules/cnpg-pooler.yaml" | indent 4 }}
+{{- end }}
