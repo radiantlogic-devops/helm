@@ -2076,10 +2076,35 @@ loki:
     enabled: false
   lokiCanary:
     enabled: false
+  # Log alerting rules (lokiRules below, IDO-1252). In SimpleScalable mode the ruler runs in the backend
+  # Pods; this switch only adds the ruler block to the Loki configuration. To load lokiRules, set it to
+  # true, uncomment loki.rulerConfig and sidecar.rules.folderAnnotation further down, and set
+  # lokiRules.cnpgPooler.enabled: true (the chart fails the render if one of them is missing).
   ruler:
     enabled: false
+  # sidecar:
+  #   rules:
+  #     # One directory per tenant: the ConfigMaps of lokiRules carry k8s-sidecar-target-directory: <tenant>.
+  #     folderAnnotation: k8s-sidecar-target-directory
 
   loki:
+    # Ruler of the log alerting rules (lokiRules), commented out (opt-in, see ruler.enabled above).
+    # The rules sidecar of the backend writes the rule ConfigMaps to /rules/<tenant>/, read as local
+    # storage. remote_write sends the alert series (ALERTS) to Prometheus, which accepts them
+    # (web.enable-remote-write-receiver), so the alerts show in the "Active CNPG alerts" panels; drop it
+    # and they are only visible in Loki (ruler API, Grafana alert list). Alertmanager stays disabled.
+    # With more than one backend replica, each one evaluates every rule unless ruler sharding is enabled.
+    # rulerConfig:
+    #   rule_path: /var/loki/ruler-scratch
+    #   storage:
+    #     type: local
+    #     local:
+    #       directory: /rules
+    #   remote_write:
+    #     enabled: true
+    #     clients:
+    #       prometheus:
+    #         url: http://prometheus-server/api/v1/write
     # Prometheus annotations for metrics discovery (port 3100, built-in /metrics endpoint)
     serviceAnnotations:
       prometheus.io/scrape: "true"
@@ -2229,6 +2254,26 @@ loki:
       enabled: false
     alerts:
       enabled: false
+
+# -----------------------------------------------------------------
+# Loki log alerting rules (IDO-1252), off by default (opt-in)
+#   Rule files: loki-rules/*.yaml, rendered as ConfigMaps (label loki_rule) loaded by the
+#   ruler of the Loki backend. Prerequisites: loki.ruler.enabled, loki.loki.rulerConfig and
+#   loki.sidecar.rules.folderAnnotation, all in the Loki section above.
+# -----------------------------------------------------------------
+lokiRules:
+  # Tenant (X-Scope-OrgID) whose logs the rules read. "fake" is Loki's tenant while
+  # loki.loki.auth_enabled is false: Loki then ignores the tenant header that Alloy sends.
+  tenant: fake
+  # CNPGPoolerServerLoginFailing (loki-rules/cnpg-pooler.yaml): a PgBouncer Pod of a CloudNativePG
+  # Pooler keeps logging "server login has been failing" or "certificate verify failed" for about 3
+  # minutes (CA rotation, wrong password, pg_hba); a failover does not fire it. The CNPG 1.31
+  # PgBouncer exporter has no metric for it.
+  # Enable it where the IDO CloudNativePG Poolers run, and only if their logs reach Loki: Alloy
+  # collects a Pod only with the logging.radiantlogic.io/enabled: "true" annotation (IDO values
+  # <cluster>.pooler.podAnnotations).
+  cnpgPooler:
+    enabled: false
 
 # -----------------------------------------------------------------
 # Alloy

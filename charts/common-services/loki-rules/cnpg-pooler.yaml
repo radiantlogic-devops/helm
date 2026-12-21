@@ -1,0 +1,35 @@
+# Loki alerting rules on the logs of the CloudNativePG Pooler Pods (IDO-1252).
+# Rendered into the ConfigMap loki-rules-cnpg-pooler when lokiRules.cnpgPooler.enabled is true
+# (templates/loki/cnpg-pooler-log-rules.yaml); the rules sidecar of the Loki backend loads it.
+#
+# CNPGPoolerServerLoginFailing: the CNPG 1.31 PgBouncer exporter has no login-failure counter, so a
+# pooler that can no longer log in to PostgreSQL (certificate verify failed after a CA rotation,
+# wrong password, pg_hba) is not seen by the metric rules of the IDO chart. PgBouncer logs it:
+#   - "server login has been failing, cached error: ..." for every client it turns away;
+#   - "certificate verify failed" when the TLS handshake to PostgreSQL fails.
+# A failover logs the same cached error for a few seconds (at most 16 s per Pod in 18 lab failovers):
+# with the 2m window and the 5m "for", the alert fires once the lines keep coming for about 3 minutes
+# (no gap of 2 minutes or more) and resolves about 2 minutes after the last one. Replayed on the lab
+# logs, no failover fires it. A primary that stays away is CNPGNoPrimary's job.
+# Pods: container "pgbouncer" of the Pooler Pods (cnpg.io/poolerName), as Alloy labels them.
+# Severity, labels and annotations follow CNPGPoolerDown of the IDO chart
+# (ido-helm/monitoring/cnpg-alert-rules.yaml); runbook_url is a path in the ido-helm-chart repository.
+groups:
+  - name: cnpg-pooler-logs
+    rules:
+      - alert: CNPGPoolerServerLoginFailing
+        expr: |-
+          sum by (namespace, pod) (
+            count_over_time({container="pgbouncer"} |~ "server login has been failing|certificate verify failed" [2m])
+          ) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'CNPG pooler: PgBouncer cannot log in to PostgreSQL'
+          description: >-
+            PgBouncer Pod {{ $labels.pod }} in {{ $labels.namespace }} logged {{ $value }} server login
+            failures ("server login has been failing" or "certificate verify failed") in the last 2 minutes,
+            for 5 minutes: clients that connect through the pooler fail while the database may be healthy
+            (CA or server certificate rotated, wrong password, pg_hba).
+          runbook_url: /documentation/runbooks/cnpg-pooler-troubleshooting.md#p4-pgbouncer-cannot-log-in-to-postgresql

@@ -21,6 +21,9 @@ See the repository root [`CHANGELOG.md`](../../CHANGELOG.md) for the full common
 - CloudNativePG alerting rules for Prometheus (`alerting_rules.yml`, generated from the IDO chart), commented out in
   `values.yaml`: uncomment them where the IDO clusters run. Shown in the *Active CNPG alerts* panel of these dashboards;
   Alertmanager stays disabled
+- Loki log alerting rule `CNPGPoolerServerLoginFailing` (PgBouncer of a CloudNativePG Pooler cannot log in to
+  PostgreSQL), off by default: `lokiRules.cnpgPooler.enabled` plus the Loki ruler block of `values.yaml`.
+  See [Loki log alerting rules](#loki-log-alerting-rules)
 - CloudNativePG chart `0.30.0` / operator `1.31.0`: one-time rolling restart of every PostgreSQL cluster when the operator
   is upgraded (see the root `CHANGELOG.md`)
 - Loki chart `22.3.0` / app `3.7.11`: the gateway no longer routes Loki's operational endpoints (`/flush`, `/ring`,
@@ -263,6 +266,74 @@ kube-state-metrics is disabled in this chart, so the dashboards do not use `kube
 `<cluster>-metrics` Service selects the primary only, replication is shown from the primary (`pg_stat_replication`) and the
 standby-side panels stay empty.
 
+## Loki log alerting rules
+
+Some failures show only in the logs. The Loki ruler evaluates the rule files of `loki-rules/`, each rendered as a
+ConfigMap (label `loki_rule`) that the rules sidecar of the Loki backend copies to `/rules/<tenant>/`. Off by default
+(opt-in), like the CNPG Prometheus rules: the Loki ruler is not configured until an environment asks for it.
+
+| Rule | File | Switch | Fires when |
+|------|------|--------|------------|
+| `CNPGPoolerServerLoginFailing` (critical) | `loki-rules/cnpg-pooler.yaml` | `lokiRules.cnpgPooler.enabled` | A PgBouncer Pod of a CloudNativePG Pooler keeps logging `server login has been failing` or `certificate verify failed` |
+
+`CNPGPoolerServerLoginFailing` covers what the IDO chart's metric rules cannot see: the CNPG 1.31 PgBouncer exporter has no
+login-failure counter, so a pooler that can no longer log in to PostgreSQL (CA or server certificate rotated, wrong password,
+`pg_hba`) goes unnoticed while every client through it fails. Query, per Pod:
+
+```logql
+sum by (namespace, pod) (
+  count_over_time({container="pgbouncer"} |~ "server login has been failing|certificate verify failed" [2m])
+) > 0
+```
+
+`for: 5m`: it fires once the lines keep coming for about 3 minutes (no gap of 2 minutes or more) and resolves about 2
+minutes after the last one. A failover logs the same cached error for a few seconds; replayed on the PgBouncer logs of 18
+lab failovers, the rule never fires. A primary that stays away is `CNPGNoPrimary`'s job. Severity, labels and annotations
+follow `CNPGPoolerDown` of the IDO chart; `runbook_url` is a path in the ido-helm-chart repository
+(`/documentation/runbooks/cnpg-pooler-troubleshooting.md#p4-pgbouncer-cannot-log-in-to-postgresql`).
+
+**Enable** it in the environment values file, where the IDO CloudNativePG Poolers run and Loki is enabled:
+
+```yaml
+loki:
+  ruler:
+    enabled: true
+  sidecar:
+    rules:
+      folderAnnotation: k8s-sidecar-target-directory
+  loki:
+    rulerConfig:
+      rule_path: /var/loki/ruler-scratch
+      storage:
+        type: local
+        local:
+          directory: /rules
+      remote_write:
+        enabled: true
+        clients:
+          prometheus:
+            url: http://prometheus-server/api/v1/write
+lokiRules:
+  cnpgPooler:
+    enabled: true
+```
+
+The same blocks are in `values.yaml`, commented out. The render fails if `lokiRules.cnpgPooler.enabled` is set without
+Loki, the ruler, local ruler storage on the sidecar folder, or the folder annotation. Enabling it restarts the Loki
+backend, read and write Pods (the configuration checksum changes).
+
+- **The Pooler logs must reach Loki.** Alloy collects a Pod only when it has the `radiantlogic.io/environment` label
+  and the `logging.radiantlogic.io/enabled: "true"` annotation. The IDO chart sets the label on the Pooler Pods but not
+  the annotation: add it through `<cluster>.pooler.podAnnotations` in the IDO values, or the rule never sees a line.
+- **Tenant**: `lokiRules.tenant` (`fake`) is Loki's tenant while `loki.loki.auth_enabled` is false, the chart default
+  (Loki then ignores the tenant header Alloy sends). With multi-tenancy on, set it to the tenant that holds the Pooler
+  logs; one tenant only.
+- **Where the alert shows**: `remote_write` sends the alert series (`ALERTS`) to Prometheus, which accepts remote write
+  (`web.enable-remote-write-receiver`), so it appears in the *Active CNPG alerts* panels next to the metric rules. Without
+  it, the alert is visible only in Loki (ruler API through the gateway, Grafana alert list). Alertmanager stays disabled:
+  nobody is notified.
+- With more than one backend replica, each one evaluates the rule unless ruler sharding is enabled.
+
 ## Maintainers
 
 | Name | Email | Url |
@@ -321,6 +392,7 @@ Kubernetes: `>=1.24.0-0`
 | kibana.healthCheckPath | string | `"/eoc-backend/kibana"` |  |
 | kibana.kibanaConfig."kibana.yml" | string | `"server.basePath: \"/eoc-backend/kibana\"\nserver.publicBaseUrl: http://kibana.{{ .Release.Namespace }}.svc.cluster.local:5601/eoc-backend/kibana\ntelemetry.optIn: false\nsecurity.showInsecureClusterWarning: false\nserver.rewriteBasePath: true\nserver.compression.enabled: true\nserver.requestId.allowFromAnyIp: true\n"` |  |
 | kibana.nodeSelector | object | `{}` |  |
+| lokiRules | object | `{"tenant":"fake","cnpgPooler":{"enabled":false}}` | Loki log alerting rules (`loki-rules/`). `cnpgPooler.enabled` loads `CNPGPoolerServerLoginFailing`; needs the Loki ruler block (see Loki log alerting rules). `tenant`: the Loki tenant whose logs the rules read, `fake` while `loki.loki.auth_enabled` is false. |
 | nodeSelector | object | `{}` |  |
 | opensearch | object | `{"clusterName":"opensearch-cluster","enabled":false,"extraEnvs":[{"name":"DISABLE_SECURITY_PLUGIN","value":"true"},{"name":"DISABLE_INSTALL_DEMO_CONFIG","value":"true"}],"fullnameOverride":"opensearch","masterService":"opensearch-cluster-master","nodeGroup":"master","nodeSelector":{},"persistence":{"size":"30Gi"},"podSecurityContext":{"fsGroup":1000,"runAsUser":1000},"rbac":{"create":false,"serviceAccountAnnotations":{},"serviceAccountName":""},"replicas":1,"service":{"annotations":{},"httpPortName":"http","nodePort":"","transportPortName":"transport","type":"ClusterIP"},"singleNode":true}` | ---------------------- This section controls the deployment of an OpenSearch cluster and its accompanying dashboard.  Key Settings:   - `enabled`: Set to `true` to deploy OpenSearch (and optionally OpenSearch Dashboards).   - `singleNode`: If `true`, a single-node cluster is created for development/testing.   - `replicas`: Number of data replicas for each primary shard (for high availability and scalability).   - `persistence.size`: Size of the persistent volume for storing OpenSearch data. |
 | opensearch-dashboards.config."opensearch_dashboards.yml" | string | `"server:\n  basePath: \"/opensearch-dashboards\"\n  rewriteBasePath: true\n"` |  |

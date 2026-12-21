@@ -150,6 +150,22 @@ the IDO CloudNativePG clusters. Details and procedures: chart README, section *B
   later (also after a planned uninstall of IDO from a namespace). `CNPGSyncReplicationDegraded` fires after 30 s (writes
   may block, also with `preferred` during a network partition). Runbook links are paths in the ido-helm-chart repository
   (`/documentation/runbooks/...#anchor`).
+- **Loki log alerting rule** `CNPGPoolerServerLoginFailing` (critical), off by default: `lokiRules.cnpgPooler.enabled`
+  renders the ConfigMap `loki-rules-cnpg-pooler` (label `loki_rule`, rules in `loki-rules/cnpg-pooler.yaml`), loaded
+  by the rules sidecar of the Loki backend. The CNPG 1.31 PgBouncer exporter has no login-failure counter, so a pooler
+  that can no longer log in to PostgreSQL (`certificate verify failed` after a CA rotation, wrong password, `pg_hba`) was
+  seen by no rule. The rule counts, per PgBouncer Pod (container `pgbouncer`), the lines `server login has been failing`
+  or `certificate verify failed` over 2 minutes, `for: 5m`: it fires once they keep coming for about 3 minutes; the
+  few seconds of cached errors of a failover do not fire it (replayed on 18 lab failovers). Severity, labels and
+  annotations follow `CNPGPoolerDown`; runbook `cnpg-pooler-troubleshooting.md#p4-pgbouncer-cannot-log-in-to-postgresql`.
+  The Loki ruler is not configured by default: `loki.ruler.enabled`, `loki.loki.rulerConfig` (local storage `/rules`,
+  remote write of the alert series to `prometheus-server` so the alert shows in the *Active CNPG alerts* panels) and
+  `loki.sidecar.rules.folderAnnotation` are commented out in `values.yaml`, and the render fails if the switch is set
+  without them. Opt-in like the CNPG Prometheus rules; a value switch rather than a commented block because the rule
+  file holds Prometheus template syntax (`{{ $labels.pod }}`) that the Loki chart's `extraObjects` would run through
+  `tpl`, and because the chart can then check the ruler setup. Prerequisites: the Pooler Pods carry the
+  `logging.radiantlogic.io/enabled: "true"` annotation (not set by the IDO chart: `<cluster>.pooler.podAnnotations`),
+  and `lokiRules.tenant` (`fake`) matches the tenant when `loki.loki.auth_enabled` is true.
 - `crds-installer`: an entry can pass `set_values` to `helm template` (cert-manager renders its CRDs only with
   `crds.enabled=true`).
 - CI: the lint job adds the `jetstack` and `enix` Helm repositories.
@@ -168,6 +184,9 @@ the plugin and cert-manager entries, disabled unless those components are enable
 dashboard ConfigMaps are added. Once the CNPG rules block is uncommented, the `prometheus-server` ConfigMap gains them
 in `alerting_rules.yml` (empty otherwise). The config reloader is disabled and the pod has no checksum annotation:
 Prometheus loads the rules after a restart of `prometheus-server` or a `POST /-/reload` (lifecycle API enabled).
+With the default values the Loki log alerting rules render nothing; once enabled, the `loki` ConfigMap gains the `ruler`
+block (its checksum restarts the `loki-backend`, `loki-read` and `loki-write` Pods), the `loki-backend` rules sidecar
+gains a `FOLDER_ANNOTATION` variable, and the `loki-rules-cnpg-pooler` ConfigMap is added.
 
 ## [common-services 2.0.3] — 2026-07-24
 
