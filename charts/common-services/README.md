@@ -326,8 +326,9 @@ Loki, the ruler, local ruler storage on the sidecar folder, or the folder annota
 backend, read and write Pods (the configuration checksum changes).
 
 - **The Pooler logs must reach Loki.** Alloy collects a Pod only when it has the `radiantlogic.io/environment` label
-  and the `logging.radiantlogic.io/enabled: "true"` annotation. The IDO chart sets the label on the Pooler Pods but not
-  the annotation: add it through `<cluster>.pooler.podAnnotations` in the IDO values, or the rule never sees a line.
+  and the `logging.radiantlogic.io/enabled: "true"` annotation. The IDO chart (3.4.0) sets both on the Pooler Pods when
+  its `logging.annotations.enabled` is true (opt-out `<cluster>.pooler.logging.annotations.disabled`); without them the
+  rule never sees a line.
 - **Tenant**: `lokiRules.tenant` (`fake`) is Loki's tenant while `loki.loki.auth_enabled` is false, the chart default
   (Loki then ignores the tenant header Alloy sends). With multi-tenancy on, set it to the tenant that holds the Pooler
   logs; one tenant only.

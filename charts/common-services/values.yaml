@@ -2271,8 +2271,8 @@ lokiRules:
   # minutes (CA rotation, wrong password, pg_hba); a failover does not fire it. The CNPG 1.31
   # PgBouncer exporter has no metric for it.
   # Enable it where the IDO CloudNativePG Poolers run, and only if their logs reach Loki: Alloy
-  # collects a Pod only with the logging.radiantlogic.io/enabled: "true" annotation (IDO values
-  # <cluster>.pooler.podAnnotations).
+  # collects a Pod only with the logging.radiantlogic.io/enabled: "true" annotation, which the IDO
+  # chart (3.4.0) puts on the Pooler Pods when its logging.annotations.enabled is true.
   cnpgPooler:
     enabled: false
 

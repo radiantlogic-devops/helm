@@ -166,7 +166,8 @@ the IDO CloudNativePG clusters. Details and procedures: chart README, section *B
   without them. Opt-in like the CNPG Prometheus rules; a value switch rather than a commented block because the rule
   file holds Prometheus template syntax (`{{ $labels.pod }}`) that the Loki chart's `extraObjects` would run through
   `tpl`, and because the chart can then check the ruler setup. Prerequisites: the Pooler Pods carry the
-  `logging.radiantlogic.io/enabled: "true"` annotation (not set by the IDO chart: `<cluster>.pooler.podAnnotations`),
+  `logging.radiantlogic.io/enabled: "true"` annotation (set by the IDO chart 3.4.0 when its `logging.annotations.enabled`
+  is true),
   and `lokiRules.tenant` (`fake`) matches the tenant when `loki.loki.auth_enabled` is true.
 - `crds-installer`: an entry can pass `set_values` to `helm template` (cert-manager renders its CRDs only with
   `crds.enabled=true`).
